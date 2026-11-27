@@ -1,0 +1,510 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>雨夜提燈</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@600;900&family=Noto+Sans+TC:wght@400;500;700&display=swap">
+<style>
+/* Layout: one full-screen night scene on canvas; HUD pinned top, start/game-over cards centered over it. Deliberately single dark theme. */
+:root {
+  --ink: #0b1220;
+  --ink-2: #141d31;
+  --paper: #efe6d4;
+  --paper-dim: #a9a294;
+  --lantern: #d9482b;
+  --flame: #ffb347;
+  --rain: #8fb6d9;
+  --font-display: "Noto Serif TC", "Songti TC", "PMingLiU", serif;
+  --font-body: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+body { margin: 0; }
+[hidden] { display: none !important; }
+body {
+  background: var(--ink);
+  color: var(--paper);
+  font-family: var(--font-body);
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#stage { position: fixed; inset: 0; }
+canvas { display: block; width: 100%; height: 100%; }
+
+.hud {
+  position: fixed; top: 0; left: 0; right: 0;
+  padding-top: calc(env(safe-area-inset-top, 0px) + 12px);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; gap: 16px; align-items: center; flex-wrap: wrap;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+.stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .k { font-size: 11px; letter-spacing: .12em; color: var(--paper-dim); }
+.stat .v { font-size: 20px; font-weight: 700; }
+.fuel { flex: 1 1 160px; max-width: 320px; }
+.bar { height: 8px; border-radius: 4px; background: var(--ink-2); outline: 1px solid #2a3550; overflow: hidden; margin-top: 6px; }
+.bar i { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, var(--lantern), var(--flame)); transform-origin: left; }
+.bar.low i { animation: blink .5s steps(2) infinite; }
+@keyframes blink { 50% { opacity: .35; } }
+.pause-btn {
+  pointer-events: auto; margin-left: auto;
+  background: transparent; color: var(--paper); border: 1px solid #39456a;
+  border-radius: 6px; padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer;
+}
+.pause-btn:focus-visible, .card button:focus-visible { outline: 2px solid var(--flame); outline-offset: 2px; }
+
+.overlay {
+  position: fixed; inset: 0; display: grid; place-items: center;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  background: radial-gradient(ellipse at center, rgba(11,18,32,.55), rgba(11,18,32,.88));
+}
+.card {
+  width: min(420px, 100%);
+  display: flex; flex-direction: column; gap: 14px;
+  text-align: left;
+}
+.card h1 {
+  font-family: var(--font-display); font-weight: 900;
+  font-size: clamp(44px, 12vw, 72px); line-height: 1; margin: 0;
+  letter-spacing: .06em; text-wrap: balance;
+  color: var(--paper);
+  text-shadow: 0 0 28px rgba(255,179,71,.35);
+}
+.card h1 span { color: var(--lantern); }
+.card p { margin: 0; line-height: 1.75; color: var(--paper-dim); font-size: 15px; }
+.rules { display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; font-size: 14px; line-height: 1.6; }
+.rules dt { color: var(--flame); font-weight: 700; }
+.rules dd { margin: 0; color: var(--paper); }
+.card button.go {
+  align-self: flex-start;
+  font-family: var(--font-display); font-weight: 900; font-size: 20px; letter-spacing: .2em;
+  background: var(--lantern); color: var(--paper); border: 0; border-radius: 4px;
+  padding: 12px 28px; cursor: pointer;
+  box-shadow: 0 0 0 1px #ff8a6b inset, 0 8px 30px rgba(217,72,43,.35);
+}
+.card button.go:hover { filter: brightness(1.1); }
+.result { display: flex; gap: 28px; font-variant-numeric: tabular-nums; }
+.result .v { font-size: 34px; font-weight: 700; }
+.hint { font-size: 12px; color: var(--paper-dim); }
+@media (prefers-reduced-motion: reduce) { .bar.low i { animation: none; } }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="cv"></canvas></div>
+
+<div class="hud" id="hud" hidden>
+  <div class="stat"><span class="k">分數</span><span class="v" id="score">0</span></div>
+  <div class="stat"><span class="k">時間</span><span class="v" id="time">0.0s</span></div>
+  <div class="stat fuel"><span class="k">燈油</span><div class="bar" id="bar"><i id="fuel"></i></div></div>
+  <button class="pause-btn" id="pauseBtn" type="button">暫停</button>
+</div>
+
+<div class="overlay" id="startScreen">
+  <div class="card">
+    <h1>雨夜<span>提燈</span></h1>
+    <p>夜雨順著風勢斜斜落下。撐著傘繞燈籠走，替它擋雨，再撿回飄落的火星，讓燈一直亮著。</p>
+    <dl class="rules">
+      <dt>移動</dt><dd>滑鼠或手指指向哪個方向，就往那邊走；鍵盤用 ← → 或 A D</dd>
+      <dt>擋雨</dt><dd>雨滴打在傘上 +5 分；打到燈籠會減少燈油</dd>
+      <dt>火星</dt><dd>走到亮點上撿起，補燈油 +20 分</dd>
+      <dt>風向</dt><dd>上方箭頭顯示雨從哪邊來，風會不時轉向</dd>
+    </dl>
+    <button class="go" id="startBtn" type="button">點燈</button>
+    <span class="hint" id="bestLine"></span>
+  </div>
+</div>
+
+<div class="overlay" id="overScreen" hidden>
+  <div class="card">
+    <h1>燈<span>熄</span>了</h1>
+    <div class="result">
+      <div class="stat"><span class="k">分數</span><span class="v" id="finalScore">0</span></div>
+      <div class="stat"><span class="k">撐了</span><span class="v" id="finalTime">0s</span></div>
+      <div class="stat"><span class="k">最佳</span><span class="v" id="finalBest">0</span></div>
+    </div>
+    <p id="finalNote"></p>
+    <button class="go" id="againBtn" type="button">再點一次</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const TAU = Math.PI * 2;
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const $ = id => document.getElementById(id);
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  let W = 0, H = 0, DPR = 1, CX = 0, CY = 0, R = 120, LR = 20;
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = innerWidth; H = innerHeight;
+    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    CX = W / 2; CY = H / 2 + Math.min(30, H * 0.04);
+    R = Math.max(80, Math.min(W, H) * 0.3);
+    LR = R * 0.17;
+  }
+  addEventListener('resize', resize); resize();
+
+  const angDiff = (a, b) => { let d = (a - b) % TAU; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; return d; };
+  const rand = (a, b) => a + Math.random() * (b - a);
+
+  let best = 0;
+  try { best = +localStorage.getItem('rainLanternBest') || 0; } catch (e) {}
+  const showBest = () => { $('bestLine').textContent = best > 0 ? `最佳紀錄：${best} 分` : ''; };
+  showBest();
+
+  // ---------- state ----------
+  let S;
+  function newState() {
+    return {
+      running: false, paused: false, over: false,
+      t: 0, score: 0, fuel: 100,
+      angle: -Math.PI / 2, target: null,
+      wind: -Math.PI / 2 - 0.4, windTarget: -Math.PI / 2 - 0.4, windTimer: 6,
+      drops: [], embers: [], parts: [],
+      spawnAcc: 0, emberTimer: 2.5, blocked: 0, caught: 0, hitFlash: 0,
+    };
+  }
+  S = newState();
+
+  // background rain (decorative, also drawn on title screen)
+  const bgRain = Array.from({ length: 90 }, () => ({ x: Math.random(), y: Math.random(), s: rand(0.4, 1) }));
+
+  // ---------- input ----------
+  const keys = new Set();
+  addEventListener('keydown', e => {
+    if (['ArrowLeft', 'ArrowRight', 'a', 'A', 'd', 'D'].includes(e.key)) { keys.add(e.key.toLowerCase()); S.target = null; e.preventDefault(); }
+    if ((e.key === 'p' || e.key === 'P' || e.key === 'Escape') && S.running) togglePause();
+    if ((e.key === 'Enter' || e.key === ' ') && !S.running) { e.preventDefault(); start(); }
+  });
+  addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
+  let pointerDown = false;
+  function aim(e) {
+    const x = e.clientX, y = e.clientY;
+    if (Math.hypot(x - CX, y - CY) < LR * 0.8) return;
+    S.target = Math.atan2(y - CY, x - CX);
+  }
+  cv.addEventListener('pointerdown', e => { pointerDown = true; aim(e); });
+  addEventListener('pointerup', () => { pointerDown = false; });
+  cv.addEventListener('pointermove', e => { if (pointerDown || e.pointerType === 'mouse') aim(e); });
+
+  function togglePause() {
+    if (!S.running) return;
+    S.paused = !S.paused;
+    $('pauseBtn').textContent = S.paused ? '繼續' : '暫停';
+  }
+  $('pauseBtn').addEventListener('click', togglePause);
+  document.addEventListener('visibilitychange', () => { if (document.hidden && S.running && !S.paused) togglePause(); });
+
+  function start() {
+    S = newState();
+    S.running = true;
+    $('startScreen').hidden = true; $('overScreen').hidden = true; $('hud').hidden = false;
+    $('pauseBtn').textContent = '暫停';
+  }
+  $('startBtn').addEventListener('click', start);
+  $('againBtn').addEventListener('click', start);
+
+  function gameOver() {
+    S.running = false; S.over = true;
+    const sc = Math.floor(S.score);
+    const isBest = sc > best;
+    if (isBest) { best = sc; try { localStorage.setItem('rainLanternBest', String(best)); } catch (e) {} }
+    $('finalScore').textContent = sc;
+    $('finalTime').textContent = S.t.toFixed(1) + 's';
+    $('finalBest').textContent = best;
+    $('finalNote').textContent = `擋下 ${S.blocked} 滴雨，撿回 ${S.caught} 顆火星。` + (isBest ? ' 新紀錄。' : '');
+    $('hud').hidden = true; $('overScreen').hidden = false;
+    showBest();
+    $('againBtn').focus();
+  }
+
+  // ---------- simulation ----------
+  const HALF = 0.36;          // umbrella half-width (rad)
+  const SPEED = 3.8;          // keeper rad/s
+  function update(dt) {
+    S.t += dt;
+    const t = S.t;
+
+    // keeper movement
+    let dir = 0;
+    if (keys.has('arrowleft') || keys.has('a')) dir -= 1;
+    if (keys.has('arrowright') || keys.has('d')) dir += 1;
+    if (dir) S.angle += dir * SPEED * dt;
+    else if (S.target !== null) {
+      const d = angDiff(S.target, S.angle);
+      S.angle += Math.max(-SPEED * dt, Math.min(SPEED * dt, d));
+    }
+
+    // wind shifts
+    S.windTimer -= dt;
+    if (S.windTimer <= 0) {
+      const swing = rand(0.7, 1.6 + Math.min(1.2, t / 60)) * (Math.random() < 0.5 ? -1 : 1);
+      S.windTarget = S.wind + swing;
+      S.windTimer = rand(5, 9) - Math.min(3, t / 40);
+    }
+    S.wind += angDiff(S.windTarget, S.wind) * Math.min(1, dt * 0.9);
+
+    // spawn rain
+    const interval = Math.max(0.11, 0.6 - t * 0.008);
+    const spread = Math.min(1.15, 0.35 + t * 0.008);
+    const vel = (R * 1.3) + t * R * 0.012;
+    S.spawnAcc += dt;
+    while (S.spawnAcc >= interval) {
+      S.spawnAcc -= interval;
+      const a = S.wind + rand(-spread, spread);
+      const D = Math.hypot(W, H) * 0.6;
+      const x = CX + Math.cos(a) * D, y = CY + Math.sin(a) * D;
+      const tx = CX + rand(-LR * 0.6, LR * 0.6), ty = CY + rand(-LR * 0.6, LR * 0.6);
+      const len = Math.hypot(tx - x, ty - y);
+      const v = vel * rand(0.85, 1.15);
+      S.drops.push({ x, y, vx: (tx - x) / len * v, vy: (ty - y) / len * v });
+    }
+
+    // drops
+    for (let i = S.drops.length - 1; i >= 0; i--) {
+      const p = S.drops[i];
+      const d0 = Math.hypot(p.x - CX, p.y - CY);
+      p.x += p.vx * dt; p.y += p.vy * dt;
+      const d1 = Math.hypot(p.x - CX, p.y - CY);
+      if (d0 > R && d1 <= R) {
+        const a = Math.atan2(p.y - CY, p.x - CX);
+        if (Math.abs(angDiff(a, S.angle)) < HALF) {
+          S.drops.splice(i, 1); S.blocked++; S.score += 5;
+          splash(p.x, p.y, a, '#8fb6d9', 5);
+          continue;
+        }
+      }
+      if (d1 < LR) {
+        S.drops.splice(i, 1);
+        S.fuel -= 7; S.hitFlash = 1;
+        splash(p.x, p.y, Math.atan2(p.y - CY, p.x - CX), '#ffb347', 4);
+      }
+    }
+
+    // embers
+    S.emberTimer -= dt;
+    if (S.emberTimer <= 0) {
+      let a, tries = 0;
+      do { a = rand(0, TAU); tries++; } while (Math.abs(angDiff(a, S.angle)) < 1.1 && tries < 20);
+      S.embers.push({ a, life: 5.5, max: 5.5 });
+      S.emberTimer = rand(2.6, 4.2);
+    }
+    for (let i = S.embers.length - 1; i >= 0; i--) {
+      const e = S.embers[i];
+      e.life -= dt;
+      if (Math.abs(angDiff(e.a, S.angle)) < 0.22) {
+        S.embers.splice(i, 1); S.caught++; S.score += 20;
+        S.fuel = Math.min(100, S.fuel + 18);
+        splash(CX + Math.cos(e.a) * R, CY + Math.sin(e.a) * R, e.a, '#ffb347', 10);
+        continue;
+      }
+      if (e.life <= 0) S.embers.splice(i, 1);
+    }
+
+    // particles
+    for (let i = S.parts.length - 1; i >= 0; i--) {
+      const q = S.parts[i];
+      q.life -= dt; q.x += q.vx * dt; q.y += q.vy * dt; q.vy += 200 * dt;
+      if (q.life <= 0) S.parts.splice(i, 1);
+    }
+
+    S.fuel -= (1.6 + t * 0.006) * dt;
+    S.score += dt;
+    S.hitFlash = Math.max(0, S.hitFlash - dt * 3);
+    if (S.fuel <= 0) { S.fuel = 0; gameOver(); }
+  }
+
+  function splash(x, y, a, color, n) {
+    if (reduceMotion) n = Math.ceil(n / 2);
+    for (let k = 0; k < n; k++) {
+      const s = a + rand(-1, 1);
+      const v = rand(40, 140);
+      S.parts.push({ x, y, vx: Math.cos(s) * v, vy: Math.sin(s) * v - 40, life: rand(0.25, 0.5), color });
+    }
+  }
+
+  // ---------- drawing ----------
+  function draw(now) {
+    const fuel = S.fuel / 100;
+    // sky
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#070c17'); g.addColorStop(1, '#121b2e');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+
+    // lantern glow
+    const glowR = R * (0.6 + fuel * 1.4) * (1 + Math.sin(now / 180) * 0.02 * fuel);
+    const lg = ctx.createRadialGradient(CX, CY, LR * 0.5, CX, CY, glowR);
+    lg.addColorStop(0, `rgba(255,170,80,${0.45 * fuel + 0.05})`);
+    lg.addColorStop(0.5, `rgba(217,72,43,${0.14 * fuel})`);
+    lg.addColorStop(1, 'rgba(217,72,43,0)');
+    ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(CX, CY, glowR, 0, TAU); ctx.fill();
+
+    // ground line
+    ctx.strokeStyle = 'rgba(239,230,212,.06)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, CY + R * 1.45); ctx.lineTo(W, CY + R * 1.45); ctx.stroke();
+
+    // decorative far rain, slanted by wind
+    const wx = Math.cos(S.wind + Math.PI), wy = Math.sin(S.wind + Math.PI);
+    ctx.strokeStyle = 'rgba(143,182,217,.14)'; ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (const r of bgRain) {
+      if (!reduceMotion) { r.y += 0.006 * r.s; r.x += wx * 0.003 * r.s; if (r.y > 1.05) r.y = -0.05; r.x = (r.x + 1.1) % 1.1 - 0.05; }
+      const x = r.x * W, y = r.y * H;
+      ctx.moveTo(x, y); ctx.lineTo(x - wx * 10 * r.s, y - Math.abs(wy) * 10 * r.s - 6 * r.s);
+    }
+    ctx.stroke();
+
+    // orbit path
+    ctx.setLineDash([2, 8]); ctx.strokeStyle = 'rgba(239,230,212,.18)';
+    ctx.beginPath(); ctx.arc(CX, CY, R, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+
+    // embers
+    for (const e of S.embers) {
+      const x = CX + Math.cos(e.a) * R, y = CY + Math.sin(e.a) * R;
+      const k = e.life / e.max;
+      const pulse = 1 + Math.sin(now / 120) * 0.15;
+      const eg = ctx.createRadialGradient(x, y, 0, x, y, 18 * pulse);
+      eg.addColorStop(0, 'rgba(255,220,150,.95)'); eg.addColorStop(0.35, 'rgba(255,150,60,.6)'); eg.addColorStop(1, 'rgba(255,120,40,0)');
+      ctx.fillStyle = eg; ctx.beginPath(); ctx.arc(x, y, 18 * pulse, 0, TAU); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,179,71,.8)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(x, y, 12, -Math.PI / 2, -Math.PI / 2 + TAU * k); ctx.stroke();
+    }
+
+    // drops
+    ctx.strokeStyle = '#a9cbe8'; ctx.lineWidth = 1.6; ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (const p of S.drops) {
+      const l = 0.045;
+      ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * l, p.y - p.vy * l);
+    }
+    ctx.stroke();
+
+    // lantern
+    drawLantern(now, fuel);
+
+    // keeper + umbrella
+    drawKeeper();
+
+    // particles
+    for (const q of S.parts) {
+      ctx.globalAlpha = Math.max(0, q.life * 2.2);
+      ctx.fillStyle = q.color; ctx.fillRect(q.x - 1.5, q.y - 1.5, 3, 3);
+    }
+    ctx.globalAlpha = 1;
+
+    // wind indicator
+    if (S.running || S.over) drawWind();
+
+    // hit flash
+    if (S.hitFlash > 0) {
+      ctx.fillStyle = `rgba(143,182,217,${S.hitFlash * 0.08})`; ctx.fillRect(0, 0, W, H);
+    }
+  }
+
+  function drawLantern(now, fuel) {
+    const w = LR * 1.5, h = LR * 1.9;
+    ctx.save(); ctx.translate(CX, CY);
+    const sway = reduceMotion ? 0 : Math.sin(now / 900) * 0.04;
+    ctx.rotate(sway);
+    // string
+    ctx.strokeStyle = 'rgba(239,230,212,.4)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, -h * 0.62); ctx.lineTo(0, -h * 1.4); ctx.stroke();
+    // caps
+    ctx.fillStyle = '#2b2118';
+    ctx.fillRect(-w * 0.32, -h * 0.62, w * 0.64, h * 0.12);
+    ctx.fillRect(-w * 0.32, h * 0.5, w * 0.64, h * 0.12);
+    // body
+    const lit = 0.35 + fuel * 0.65;
+    const bg = ctx.createRadialGradient(0, 0, 2, 0, 0, w * 0.6);
+    bg.addColorStop(0, `rgba(255,${180 + 50 * fuel | 0},120,${lit})`);
+    bg.addColorStop(1, `rgba(${150 + 67 * fuel | 0},50,30,1)`);
+    ctx.fillStyle = bg;
+    ctx.beginPath(); ctx.ellipse(0, 0, w * 0.55, h * 0.52, 0, 0, TAU); ctx.fill();
+    // ribs
+    ctx.strokeStyle = 'rgba(60,20,10,.45)'; ctx.lineWidth = 1;
+    for (let k = -2; k <= 2; k++) {
+      ctx.beginPath(); ctx.ellipse(0, 0, Math.abs(k) * w * 0.12 + 0.5, h * 0.52, 0, 0, TAU); ctx.stroke();
+    }
+    // tassel
+    ctx.strokeStyle = '#d9482b'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(0, h * 0.62); ctx.lineTo(0, h * 0.95); ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawKeeper() {
+    const a = S.angle;
+    const x = CX + Math.cos(a) * R, y = CY + Math.sin(a) * R;
+    // canopy along orbit, slightly outside
+    const rr = R + 6;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#efe6d4'; ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.arc(CX, CY, rr, a - HALF, a + HALF); ctx.stroke();
+    ctx.strokeStyle = '#d9482b'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(CX, CY, rr + 0.5, a - HALF + 0.03, a + HALF - 0.03); ctx.stroke();
+    // ribs
+    ctx.strokeStyle = 'rgba(239,230,212,.6)'; ctx.lineWidth = 1;
+    for (let k = -2; k <= 2; k++) {
+      const b = a + k * HALF / 2.2;
+      ctx.beginPath(); ctx.moveTo(CX + Math.cos(b) * rr, CY + Math.sin(b) * rr); ctx.lineTo(CX + Math.cos(a) * (R - 14), CY + Math.sin(a) * (R - 14)); ctx.stroke();
+    }
+    // figure (small, inside the ring)
+    const fx = CX + Math.cos(a) * (R - 18), fy = CY + Math.sin(a) * (R - 18);
+    ctx.fillStyle = '#1d2740'; ctx.strokeStyle = '#efe6d4'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(fx, fy, 6, 0, TAU); ctx.fill(); ctx.stroke();
+    ctx.lineCap = 'butt';
+  }
+
+  function drawWind() {
+    // arrow at top: points the way the rain travels
+    const x = W / 2, y = Math.max(96, CY - R * 1.55);
+    const d = S.wind + Math.PI;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(d);
+    ctx.strokeStyle = 'rgba(143,182,217,.85)'; ctx.fillStyle = 'rgba(143,182,217,.85)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(-16, 0); ctx.lineTo(10, 0); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(16, 0); ctx.lineTo(8, -6); ctx.lineTo(8, 6); ctx.closePath(); ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = 'rgba(169,162,148,.9)'; ctx.font = '11px ' + getComputedStyle(document.body).fontFamily;
+    ctx.textAlign = 'center'; ctx.fillText('風向', x, y + 26);
+  }
+
+  // ---------- HUD ----------
+  let lastHud = 0;
+  function hud(now) {
+    if (!S.running || now - lastHud < 80) return;
+    lastHud = now;
+    $('score').textContent = Math.floor(S.score);
+    $('time').textContent = S.t.toFixed(1) + 's';
+    $('fuel').style.transform = `scaleX(${S.fuel / 100})`;
+    $('bar').classList.toggle('low', S.fuel < 25);
+  }
+
+  // ---------- loop ----------
+  let prev = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - prev) / 1000); prev = now;
+    if (S.running && !S.paused) update(dt);
+    else if (!S.running && !S.over) { S.angle += dt * 0.5; S.wind += Math.sin(now / 3000) * dt * 0.2; }
+    draw(now);
+    if (S.paused) {
+      ctx.fillStyle = 'rgba(7,12,23,.55)'; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = '#efe6d4'; ctx.textAlign = 'center';
+      ctx.font = '900 32px "Noto Serif TC", serif'; ctx.fillText('暫停中', W / 2, H / 2);
+      ctx.font = '13px "Noto Sans TC", sans-serif'; ctx.fillStyle = '#a9a294'; ctx.fillText('按 P 或「繼續」回到遊戲', W / 2, H / 2 + 28);
+    }
+    hud(now);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
