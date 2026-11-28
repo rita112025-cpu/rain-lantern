@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>一筆星圖</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@600;900&family=Noto+Sans+TC:wght@400;500;700&display=swap">
+<style>
+/* Layout: full-screen star chart canvas; title + level strip on top, action buttons along the bottom. Deliberately single dark theme. */
+:root {
+  --sky: #0a1424;
+  --sky-2: #12223a;
+  --chalk: #e8ecf2;
+  --chalk-dim: #8796ad;
+  --gold: #f2c45a;
+  --line: #3b5274;
+  --font-display: "Noto Serif TC", "Songti TC", "PMingLiU", serif;
+  --font-body: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--sky); color: var(--chalk); font-family: var(--font-body); overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+.top, .bottom {
+  position: fixed; left: 0; right: 0; display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  pointer-events: none;
+}
+.top { top: 0; padding-top: calc(env(safe-area-inset-top, 0px) + 14px); }
+.bottom { bottom: 0; padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); justify-content: center; }
+.top h1 { font-family: var(--font-display); font-weight: 900; font-size: 22px; letter-spacing: .12em; margin: 0; }
+.meta { display: flex; gap: 18px; margin-left: auto; font-variant-numeric: tabular-nums; }
+.meta div { display: flex; flex-direction: column; }
+.meta .k { font-size: 11px; letter-spacing: .12em; color: var(--chalk-dim); }
+.meta .v { font-size: 18px; font-weight: 700; }
+.msg { width: 100%; text-align: center; font-size: 14px; color: var(--chalk-dim); min-height: 1.4em; }
+.msg.warn { color: var(--gold); }
+button {
+  pointer-events: auto; font: inherit; font-size: 14px; cursor: pointer;
+  background: var(--sky-2); color: var(--chalk); border: 1px solid var(--line); border-radius: 6px; padding: 9px 16px;
+}
+button:hover { border-color: var(--chalk-dim); }
+button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+button.primary { background: var(--gold); color: var(--sky); border-color: var(--gold); font-weight: 700; }
+.overlay { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(10,20,36,.72);
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.card { width: min(420px, 100%); display: flex; flex-direction: column; gap: 14px; }
+.card h2 { font-family: var(--font-display); font-weight: 900; font-size: clamp(40px, 11vw, 64px); margin: 0; line-height: 1.05; letter-spacing: .06em; }
+.card h2 span { color: var(--gold); }
+.card p { margin: 0; line-height: 1.75; color: var(--chalk-dim); font-size: 15px; }
+.card ul { margin: 0; padding-left: 1.2em; line-height: 1.8; font-size: 14px; }
+.card .row { display: flex; gap: 10px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<div class="top">
+  <h1>一筆星圖</h1>
+  <div class="meta">
+    <div><span class="k">第幾幅</span><span class="v" id="lvl">1</span></div>
+    <div><span class="k">連線</span><span class="v" id="prog">0 / 0</span></div>
+    <div><span class="k">最佳</span><span class="v" id="best">0</span></div>
+  </div>
+</div>
+
+<div class="bottom">
+  <div class="msg" id="msg"></div>
+  <button type="button" id="undoBtn">上一步</button>
+  <button type="button" id="resetBtn">重來</button>
+  <button type="button" id="hintBtn">提示起點</button>
+</div>
+
+<div class="overlay" id="intro">
+  <div class="card">
+    <h2>一筆<span>星圖</span></h2>
+    <p>每幅星圖都能一筆畫完。從某顆星出發，沿著虛線走過每一條連線，每條線只能走一次。</p>
+    <ul>
+      <li>點一顆星當起點，再點相連的星前進；也可以按住一路拖過去</li>
+      <li>走不下去時按「上一步」退回，或「重來」</li>
+      <li>小技巧：連出去的線是單數條的星，通常就是起點或終點</li>
+    </ul>
+    <div class="row"><button type="button" class="primary" id="startBtn">開始</button></div>
+  </div>
+</div>
+
+<div class="overlay" id="win" hidden>
+  <div class="card">
+    <h2>星圖<span>完成</span></h2>
+    <p id="winNote"></p>
+    <div class="row"><button type="button" class="primary" id="nextBtn">下一幅</button></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  const $ = id => document.getElementById(id);
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let W, H, DPR;
+  function resize() {
+    DPR = Math.min(devicePixelRatio || 1, 2); W = innerWidth; H = innerHeight;
+    cv.width = W * DPR | 0; cv.height = H * DPR | 0; ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    layout();
+  }
+
+  // background dust
+  const dust = Array.from({ length: 160 }, () => ({ x: Math.random(), y: Math.random(), r: Math.random() * 1.2 + 0.2, p: Math.random() * 6 }));
+
+  let best = 0;
+  try { best = +localStorage.getItem('starStrokeBest') || 0; } catch (e) {}
+
+  // ---------- puzzle generation ----------
+  function cross(p1, p2, p3, p4) {
+    const d = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    const d1 = d(p3, p4, p1), d2 = d(p3, p4, p2), d3 = d(p1, p2, p3), d4 = d(p1, p2, p4);
+    return ((d1 > 0) !== (d2 > 0)) && ((d3 > 0) !== (d4 > 0));
+  }
+  function generate(level) {
+    const cols = Math.min(4 + Math.floor(level / 3), 7), rows = Math.min(4 + Math.floor(level / 4), 6);
+    const target = Math.min(6 + level * 2, 34);
+    let bestTry = null;
+    for (let attempt = 0; attempt < 400; attempt++) {
+      const pts = [];
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++)
+        pts.push({ gx: c, gy: r, x: c + (Math.random() - 0.5) * 0.55, y: r + (Math.random() - 0.5) * 0.55 });
+      const idx = (c, r) => r * cols + c;
+      const used = new Set(), edges = [];
+      let cur = Math.floor(Math.random() * pts.length); const start = cur;
+      for (let s = 0; s < target; s++) {
+        const p = pts[cur], opts = [];
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const c = p.gx + dx, r = p.gy + dy;
+          if (c < 0 || r < 0 || c >= cols || r >= rows) continue;
+          const n = idx(c, r), key = Math.min(cur, n) + '-' + Math.max(cur, n);
+          if (used.has(key)) continue;
+          if (edges.some(e => e.a !== cur && e.b !== cur && e.a !== n && e.b !== n && cross(pts[cur], pts[n], pts[e.a], pts[e.b]))) continue;
+          opts.push(n);
+        }
+        if (!opts.length) break;
+        const n = opts[Math.random() * opts.length | 0];
+        used.add(Math.min(cur, n) + '-' + Math.max(cur, n));
+        edges.push({ a: cur, b: n, done: false });
+        cur = n;
+      }
+      if (!bestTry || edges.length > bestTry.edges.length) bestTry = { pts, edges, start };
+      if (edges.length >= target) break;
+    }
+    // keep only stars that have lines
+    const keep = [...new Set(bestTry.edges.flatMap(e => [e.a, e.b]))];
+    const map = new Map(keep.map((o, i) => [o, i]));
+    return {
+      stars: keep.map(o => ({ ux: bestTry.pts[o].x, uy: bestTry.pts[o].y, x: 0, y: 0 })),
+      edges: bestTry.edges.map(e => ({ a: map.get(e.a), b: map.get(e.b), done: false })),
+      start: map.get(bestTry.start),
+    };
+  }
+
+  // ---------- state ----------
+  let level = 1, P = null, path = [], hint = false, dragging = false, pointer = null, won = false;
+  function newLevel() {
+    P = generate(level); path = []; hint = false; won = false;
+    layout(); setMsg('點一顆星當起點'); hud();
+  }
+  function layout() {
+    if (!P) return;
+    const xs = P.stars.map(s => s.ux), ys = P.stars.map(s => s.uy);
+    const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+    const top = 90, bottom = 130, side = 36;
+    const aw = W - side * 2, ah = H - top - bottom;
+    const sc = Math.min(aw / Math.max(1, maxX - minX), ah / Math.max(1, maxY - minY), 140);
+    const ox = side + (aw - (maxX - minX) * sc) / 2, oy = top + (ah - (maxY - minY) * sc) / 2;
+    for (const s of P.stars) { s.x = ox + (s.ux - minX) * sc; s.y = oy + (s.uy - minY) * sc; }
+  }
+  const cur = () => path.length ? path[path.length - 1].star : null;
+  const doneCount = () => P.edges.filter(e => e.done).length;
+  function edgeBetween(a, b) { return P.edges.find(e => !e.done && ((e.a === a && e.b === b) || (e.a === b && e.b === a))); }
+  function degreeLeft(i) { return P.edges.filter(e => !e.done && (e.a === i || e.b === i)).length; }
+
+  function setMsg(t, warn) { const m = $('msg'); m.textContent = t; m.classList.toggle('warn', !!warn); }
+  function hud() {
+    $('lvl').textContent = level;
+    $('prog').textContent = `${doneCount()} / ${P.edges.length}`;
+    $('best').textContent = best;
+  }
+
+  function tapStar(i) {
+    if (won) return;
+    if (cur() === null) { path.push({ star: i, edge: null }); setMsg('沿著虛線走到相連的星'); return checkState(); }
+    if (i === cur()) return;
+    const e = edgeBetween(cur(), i);
+    if (!e) { if (!dragging) setMsg('這兩顆星之間沒有還沒走過的線', true); return; }
+    e.done = true; path.push({ star: i, edge: e });
+    hud(); checkState();
+  }
+  function checkState() {
+    if (doneCount() === P.edges.length) {
+      won = true;
+      if (level > best) { best = level; try { localStorage.setItem('starStrokeBest', String(best)); } catch (e) {} }
+      hud();
+      $('winNote').textContent = `第 ${level} 幅，${P.edges.length} 條連線，一筆走完。`;
+      setTimeout(() => { $('win').hidden = false; $('nextBtn').focus(); }, reduce ? 0 : 500);
+      return;
+    }
+    if (cur() !== null && degreeLeft(cur()) === 0) setMsg('走不下去了，按「上一步」退回，或「重來」', true);
+    else if (cur() !== null) setMsg(`還剩 ${P.edges.length - doneCount()} 條線`);
+  }
+  function undo() {
+    if (won || !path.length) return;
+    const last = path.pop(); if (last.edge) last.edge.done = false;
+    hud(); if (!path.length) setMsg('點一顆星當起點'); else checkState();
+  }
+  function reset() { if (won) return; P.edges.forEach(e => e.done = false); path = []; hud(); setMsg('點一顆星當起點'); }
+
+  $('undoBtn').onclick = undo; $('resetBtn').onclick = reset;
+  $('hintBtn').onclick = () => { hint = true; setMsg('閃爍的星可以當起點'); };
+  $('startBtn').onclick = () => { $('intro').hidden = true; };
+  $('nextBtn').onclick = () => { $('win').hidden = true; level++; newLevel(); };
+  addEventListener('keydown', e => {
+    if ((e.key === 'z' || e.key === 'Z' || e.key === 'Backspace') && $('intro').hidden) undo();
+    if (e.key === 'r' || e.key === 'R') reset();
+  });
+
+  function starAt(x, y, r = 26) {
+    let bi = null, bd = r;
+    P.stars.forEach((s, i) => { const d = Math.hypot(s.x - x, s.y - y); if (d < bd) { bd = d; bi = i; } });
+    return bi;
+  }
+  cv.addEventListener('pointerdown', e => {
+    if (won) return;
+    dragging = true; pointer = { x: e.clientX, y: e.clientY };
+    try { cv.setPointerCapture(e.pointerId); } catch (_) {}
+    const i = starAt(e.clientX, e.clientY);
+    if (i !== null) tapStar(i);
+  });
+  cv.addEventListener('pointermove', e => {
+    pointer = { x: e.clientX, y: e.clientY };
+    if (!dragging || won || cur() === null) return;
+    const i = starAt(e.clientX, e.clientY, 20);
+    if (i !== null && i !== cur() && edgeBetween(cur(), i)) tapStar(i);
+  });
+  const up = () => { dragging = false; };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+
+  // ---------- draw ----------
+  function draw(now) {
+    const g = ctx.createRadialGradient(W / 2, H * 0.45, 0, W / 2, H * 0.45, Math.max(W, H) * 0.75);
+    g.addColorStop(0, '#13233d'); g.addColorStop(1, '#070e1a');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    for (const d of dust) {
+      const a = 0.25 + 0.25 * Math.sin(now / 900 + d.p);
+      ctx.fillStyle = `rgba(232,236,242,${reduce ? 0.35 : a})`;
+      ctx.fillRect(d.x * W, d.y * H, d.r, d.r);
+    }
+    if (!P) return requestAnimationFrame(draw);
+
+    // pending edges
+    ctx.lineCap = 'round';
+    ctx.setLineDash([4, 7]); ctx.strokeStyle = 'rgba(135,150,173,.55)'; ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (const e of P.edges) if (!e.done) { const a = P.stars[e.a], b = P.stars[e.b]; ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); }
+    ctx.stroke(); ctx.setLineDash([]);
+
+    // done edges (glow + core)
+    for (const [w, c] of [[8, 'rgba(242,196,90,.18)'], [2.5, '#f2c45a']]) {
+      ctx.strokeStyle = c; ctx.lineWidth = w; ctx.beginPath();
+      for (const e of P.edges) if (e.done) { const a = P.stars[e.a], b = P.stars[e.b]; ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); }
+      ctx.stroke();
+    }
+
+    // rubber band
+    if (dragging && cur() !== null && pointer && !won) {
+      const s = P.stars[cur()];
+      ctx.strokeStyle = 'rgba(242,196,90,.35)'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.lineTo(pointer.x, pointer.y); ctx.stroke();
+    }
+
+    // stars
+    P.stars.forEach((s, i) => {
+      const left = degreeLeft(i);
+      const lit = left === 0;
+      const r = lit ? 5 : 4;
+      const halo = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, 16);
+      halo.addColorStop(0, lit ? 'rgba(242,196,90,.55)' : 'rgba(232,236,242,.35)'); halo.addColorStop(1, 'rgba(232,236,242,0)');
+      ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(s.x, s.y, 16, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = lit ? '#f2c45a' : '#e8ecf2';
+      ctx.beginPath(); ctx.arc(s.x, s.y, r, 0, Math.PI * 2); ctx.fill();
+      if (i === cur()) {
+        const pr = 13 + (reduce ? 0 : Math.sin(now / 200) * 2);
+        ctx.strokeStyle = '#f2c45a'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(s.x, s.y, pr, 0, Math.PI * 2); ctx.stroke();
+      }
+      if (hint && path.length === 0 && i === P.start) {
+        const pr = 18 + (reduce ? 0 : Math.sin(now / 150) * 4);
+        ctx.strokeStyle = 'rgba(242,196,90,.8)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(s.x, s.y, pr, 0, Math.PI * 2); ctx.stroke();
+      }
+    });
+    requestAnimationFrame(draw);
+  }
+
+  addEventListener('resize', resize);
+  resize(); newLevel(); requestAnimationFrame(draw);
+})();
+</script>
+</body>
+</html>

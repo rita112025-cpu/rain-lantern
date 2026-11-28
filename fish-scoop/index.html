@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>夜市撈魚</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&display=swap">
+<style>
+/* Layout: a night-market stall; HUD strip on top, the pond fills the rest. Deliberately single look (lit stall at night). */
+:root {
+  --night: #1a1410;
+  --stall: #b8322a;
+  --water: #1f8a9a;
+  --paper: #f6f1e6;
+  --text: #fbefd9;
+  --text-dim: #c9b79b;
+  --bulb: #ffd36b;
+  --font: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--night); color: var(--text); font-family: var(--font); overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: none; }
+.hud {
+  position: fixed; top: 0; left: 0; right: 0; display: flex; gap: 18px; align-items: center; flex-wrap: wrap;
+  padding-top: calc(env(safe-area-inset-top, 0px) + 12px);
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  pointer-events: none; font-variant-numeric: tabular-nums;
+}
+.stat { display: flex; flex-direction: column; gap: 2px; }
+.stat .k { font-size: 11px; letter-spacing: .12em; color: var(--text-dim); }
+.stat .v { font-size: 20px; font-weight: 900; }
+.papers { display: flex; gap: 5px; margin-top: 4px; }
+.papers i { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--bulb); background: var(--paper); }
+.papers i.used { background: transparent; opacity: .35; }
+.dura { flex: 1 1 140px; max-width: 260px; }
+.bar { height: 8px; border-radius: 4px; background: rgba(0,0,0,.4); overflow: hidden; margin-top: 6px; }
+.bar i { display: block; height: 100%; width: 100%; background: var(--paper); transform-origin: left; transition: background .2s; }
+.bar.low i { background: #ff7a5c; }
+.overlay { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(26,20,16,.78);
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.card { width: min(430px, 100%); display: flex; flex-direction: column; gap: 14px; }
+.sign { align-self: flex-start; background: var(--stall); color: var(--text); font-weight: 900; font-size: clamp(38px, 11vw, 60px);
+  letter-spacing: .14em; padding: 6px 18px 8px; border-radius: 4px; box-shadow: 0 0 0 3px var(--bulb), 0 0 40px rgba(255,211,107,.25); line-height: 1.15; }
+.card p { margin: 0; line-height: 1.75; color: var(--text-dim); font-size: 15px; }
+.table { display: grid; grid-template-columns: auto 1fr auto; gap: 6px 12px; font-size: 14px; align-items: center; }
+.table .dot { width: 14px; height: 14px; border-radius: 50%; }
+.table b { font-variant-numeric: tabular-nums; color: var(--bulb); }
+.result { display: flex; gap: 28px; font-variant-numeric: tabular-nums; }
+.result .v { font-size: 34px; font-weight: 900; }
+button.go { align-self: flex-start; font: inherit; font-weight: 900; font-size: 18px; letter-spacing: .15em; cursor: pointer;
+  background: var(--bulb); color: var(--night); border: 0; border-radius: 4px; padding: 11px 26px; }
+button.go:focus-visible { outline: 2px solid var(--paper); outline-offset: 3px; }
+.hint { font-size: 12px; color: var(--text-dim); }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<div class="hud" id="hud" hidden>
+  <div class="stat"><span class="k">分數</span><span class="v" id="score">0</span></div>
+  <div class="stat"><span class="k">剩餘</span><span class="v" id="time">60</span></div>
+  <div class="stat"><span class="k">紙網</span><div class="papers" id="papers"></div></div>
+  <div class="stat dura"><span class="k">紙的強度</span><div class="bar" id="bar"><i id="dura"></i></div></div>
+</div>
+
+<div class="overlay" id="intro">
+  <div class="card">
+    <div class="sign">撈魚</div>
+    <p>一局 60 秒，有 3 張紙網。按住就把網放進水裡，放開就往上撈，網子範圍內的魚都會一起撈起來。</p>
+    <p>紙泡越久、在水裡移動越快就越容易破；一次撈太多太重，也可能整張破掉、魚全跑掉。</p>
+    <div class="table">
+      <span class="dot" style="background:#ff5a3c"></span><span>紅魚，數量多</span><b>1 分</b>
+      <span class="dot" style="background:#2b2b2b;outline:1px solid #888"></span><span>黑魚，比較重</span><b>3 分</b>
+      <span class="dot" style="background:#ffc93c"></span><span>金魚，游很快</span><b>5 分</b>
+    </div>
+    <button class="go" type="button" id="startBtn">開始撈</button>
+    <span class="hint" id="bestLine"></span>
+  </div>
+</div>
+
+<div class="overlay" id="over" hidden>
+  <div class="card">
+    <div class="sign" id="overTitle">收攤</div>
+    <div class="result">
+      <div class="stat"><span class="k">分數</span><span class="v" id="fScore">0</span></div>
+      <div class="stat"><span class="k">撈到</span><span class="v" id="fCount">0</span></div>
+      <div class="stat"><span class="k">最佳</span><span class="v" id="fBest">0</span></div>
+    </div>
+    <p id="fNote"></p>
+    <button class="go" type="button" id="againBtn">再來一局</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const TAU = Math.PI * 2;
+  const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  const $ = id => document.getElementById(id);
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const rand = (a, b) => a + Math.random() * (b - a);
+  let W, H, DPR, pond, POI_R;
+  function resize() {
+    DPR = Math.min(devicePixelRatio || 1, 2); W = innerWidth; H = innerHeight;
+    cv.width = W * DPR | 0; cv.height = H * DPR | 0; ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    const top = 100, pad = 14;
+    pond = { x: pad, y: top, w: W - pad * 2, h: H - top - pad - 8 };
+    POI_R = Math.max(34, Math.min(W, H) * 0.075);
+  }
+  addEventListener('resize', resize); resize();
+
+  let best = 0;
+  try { best = +localStorage.getItem('fishScoopBest') || 0; } catch (e) {}
+  const showBest = () => { $('bestLine').textContent = best ? `最佳紀錄：${best} 分` : ''; };
+  showBest();
+
+  const TYPES = {
+    red:   { color: '#ff5a3c', fin: '#ffb199', size: 13, speed: 45, pts: 1, weight: 9 },
+    black: { color: '#262626', fin: '#6b6b6b', size: 17, speed: 32, pts: 3, weight: 17 },
+    gold:  { color: '#ffc93c', fin: '#fff0b3', size: 11, speed: 85, pts: 5, weight: 7 },
+  };
+  function makeFish(type) {
+    const T = TYPES[type];
+    return { type, T, x: rand(pond.x + 30, pond.x + pond.w - 30), y: rand(pond.y + 30, pond.y + pond.h - 30),
+      a: rand(0, TAU), turn: 0, turnT: 0, wig: rand(0, TAU), flee: 0, lift: 0 };
+  }
+  function pickType() { const r = Math.random(); return r < 0.62 ? 'red' : r < 0.86 ? 'black' : 'gold'; }
+
+  let G;
+  function newGame() {
+    G = { running: false, over: false, time: 60, score: 0, count: 0, papers: 3, dura: 100,
+      fish: [], ripples: [], pops: [], torn: 0, poi: { x: W / 2, y: H / 2, vx: 0, vy: 0, down: false, wet: 0, carry: [] }, caughtLog: { red: 0, black: 0, gold: 0 } };
+    const n = Math.round(Math.min(26, Math.max(14, pond.w * pond.h / 16000)));
+    for (let i = 0; i < n; i++) G.fish.push(makeFish(pickType()));
+  }
+  newGame();
+
+  function renderPapers() {
+    $('papers').innerHTML = '';
+    for (let i = 0; i < 3; i++) { const el = document.createElement('i'); if (i >= G.papers) el.className = 'used'; $('papers').appendChild(el); }
+  }
+  function start() {
+    newGame(); G.running = true;
+    $('intro').hidden = true; $('over').hidden = true; $('hud').hidden = false; renderPapers();
+  }
+  $('startBtn').onclick = start; $('againBtn').onclick = start;
+
+  function end(reason) {
+    G.running = false; G.over = true; G.poi.down = false;
+    const isBest = G.score > best;
+    if (isBest) { best = G.score; try { localStorage.setItem('fishScoopBest', String(best)); } catch (e) {} }
+    $('overTitle').textContent = reason === 'paper' ? '網子用完' : '收攤';
+    $('fScore').textContent = G.score; $('fCount').textContent = G.count; $('fBest').textContent = best;
+    const L = G.caughtLog;
+    $('fNote').textContent = `紅魚 ${L.red}、黑魚 ${L.black}、金魚 ${L.gold}。` + (isBest ? ' 新紀錄。' : '');
+    $('hud').hidden = true; $('over').hidden = false; showBest(); $('againBtn').focus();
+  }
+
+  // ---------- input ----------
+  let lastMove = performance.now();
+  cv.addEventListener('pointermove', e => {
+    const now = performance.now(), dt = Math.max(1, now - lastMove) / 1000; lastMove = now;
+    const p = G.poi; p.vx = (e.clientX - p.x) / dt; p.vy = (e.clientY - p.y) / dt; p.x = e.clientX; p.y = e.clientY;
+  });
+  cv.addEventListener('pointerdown', e => {
+    const p = G.poi; p.x = e.clientX; p.y = e.clientY; p.vx = p.vy = 0;
+    try { cv.setPointerCapture(e.pointerId); } catch (_) {}
+    if (!G.running || G.dura <= 0) return;
+    p.down = true; p.wet = 0;
+    G.ripples.push({ x: p.x, y: p.y, r: POI_R * 0.6, life: 1 });
+  });
+  const lift = () => {
+    const p = G.poi; if (!p.down) return; p.down = false;
+    if (!G.running) return;
+    const caught = G.fish.filter(f => Math.hypot(f.x - p.x, f.y - p.y) < POI_R * 0.82);
+    G.ripples.push({ x: p.x, y: p.y, r: POI_R, life: 1 });
+    if (!caught.length) return;
+    const cost = caught.reduce((s, f) => s + f.T.weight, 0) * (1 + Math.min(2, p.wet * 0.35));
+    if (cost >= G.dura) { tear('撈太重，紙破了'); return; }
+    G.dura -= cost;
+    for (const f of caught) {
+      G.score += f.T.pts; G.count++; G.caughtLog[f.type]++;
+      G.fish.splice(G.fish.indexOf(f), 1);
+      G.pops.push({ x: f.x, y: f.y, t: f.T.pts, life: 1 });
+      setTimeout(() => { if (G.running) G.fish.push(Object.assign(makeFish(pickType()), { x: pond.x + (Math.random() < .5 ? 10 : pond.w - 10) })); }, 1200);
+    }
+  };
+  cv.addEventListener('pointerup', lift); cv.addEventListener('pointercancel', lift);
+  addEventListener('blur', lift);
+
+  function tear(msg) {
+    G.dura = 0; G.poi.down = false; G.torn = 1; G.tearMsg = msg;
+    G.papers--; renderPapers();
+    if (G.papers <= 0) { setTimeout(() => G.running && end('paper'), 700); return; }
+    setTimeout(() => { if (G.running) { G.dura = 100; G.torn = 0; } }, 900);
+  }
+
+  // ---------- update ----------
+  function update(dt) {
+    G.time -= dt; if (G.time <= 0) { G.time = 0; end('time'); return; }
+    const p = G.poi;
+    const spd = Math.hypot(p.vx, p.vy);
+    p.vx *= Math.pow(0.001, dt); p.vy *= Math.pow(0.001, dt); // decay when pointer stops
+    if (p.down && G.dura > 0) {
+      p.wet += dt;
+      G.dura -= (3 + p.wet * 1.2 + Math.max(0, spd - 220) * 0.06) * dt;
+      if (G.dura <= 0) tear(spd > 500 ? '動太快，紙破了' : '泡太久，紙破了');
+    }
+    for (const f of G.fish) {
+      f.turnT -= dt;
+      if (f.turnT <= 0) { f.turn = rand(-1.6, 1.6); f.turnT = rand(0.5, 2); }
+      const d = Math.hypot(f.x - p.x, f.y - p.y);
+      if (p.down && d < POI_R * 2.2 && spd > 260) f.flee = 0.8;
+      let speed = f.T.speed * (f.flee > 0 ? 2.6 : 1);
+      if (f.flee > 0) { f.flee -= dt; const away = Math.atan2(f.y - p.y, f.x - p.x); f.a += angDiff(away, f.a) * Math.min(1, dt * 6); }
+      else f.a += f.turn * dt;
+      // walls
+      const m = 40;
+      if (f.x < pond.x + m || f.x > pond.x + pond.w - m || f.y < pond.y + m || f.y > pond.y + pond.h - m) {
+        const toC = Math.atan2(pond.y + pond.h / 2 - f.y, pond.x + pond.w / 2 - f.x);
+        f.a += angDiff(toC, f.a) * Math.min(1, dt * 2.5);
+      }
+      f.x += Math.cos(f.a) * speed * dt; f.y += Math.sin(f.a) * speed * dt;
+      f.x = Math.max(pond.x + 8, Math.min(pond.x + pond.w - 8, f.x)); f.y = Math.max(pond.y + 8, Math.min(pond.y + pond.h - 8, f.y));
+      f.wig += dt * (8 + speed * 0.08);
+    }
+    for (let i = G.ripples.length - 1; i >= 0; i--) { const r = G.ripples[i]; r.life -= dt * 1.4; r.r += dt * 60; if (r.life <= 0) G.ripples.splice(i, 1); }
+    for (let i = G.pops.length - 1; i >= 0; i--) { const q = G.pops[i]; q.life -= dt; q.y -= dt * 40; if (q.life <= 0) G.pops.splice(i, 1); }
+    if (G.torn > 0) G.torn = Math.max(0, G.torn - dt);
+  }
+  function angDiff(a, b) { let d = (a - b) % TAU; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; return d; }
+
+  // ---------- draw ----------
+  function roundRect(x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+  function drawFish(f) {
+    const s = f.T.size;
+    ctx.save(); ctx.translate(f.x, f.y); ctx.rotate(f.a);
+    const tail = Math.sin(f.wig) * 0.5;
+    // shadow
+    ctx.fillStyle = 'rgba(0,30,40,.25)'; ctx.beginPath(); ctx.ellipse(4, 6, s, s * 0.5, 0, 0, TAU); ctx.fill();
+    // tail
+    ctx.fillStyle = f.T.fin; ctx.save(); ctx.translate(-s * 0.85, 0); ctx.rotate(tail);
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(-s * 0.9, -s * 0.8, -s * 1.1, -s * 0.5); ctx.quadraticCurveTo(-s * 0.6, 0, -s * 1.1, s * 0.5); ctx.quadraticCurveTo(-s * 0.9, s * 0.8, 0, 0); ctx.fill();
+    ctx.restore();
+    // body
+    ctx.fillStyle = f.T.color; ctx.beginPath(); ctx.ellipse(0, 0, s, s * 0.55, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,.25)'; ctx.beginPath(); ctx.ellipse(s * 0.1, -s * 0.18, s * 0.55, s * 0.18, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#111'; ctx.beginPath(); ctx.arc(s * 0.55, -s * 0.18, s * 0.1 + 0.8, 0, TAU); ctx.fill();
+    ctx.restore();
+  }
+  function draw(now) {
+    // stall backdrop
+    ctx.fillStyle = '#1a1410'; ctx.fillRect(0, 0, W, H);
+    // string lights
+    for (let x = 20; x < W; x += 46) {
+      const y = pond.y - 26 + Math.sin(x / 70) * 3;
+      const on = reduce ? 1 : 0.75 + 0.25 * Math.sin(now / 400 + x);
+      const g = ctx.createRadialGradient(x, y, 0, x, y, 14); g.addColorStop(0, `rgba(255,211,107,${0.5 * on})`); g.addColorStop(1, 'rgba(255,211,107,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, 14, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#ffd36b'; ctx.beginPath(); ctx.arc(x, y, 3, 0, TAU); ctx.fill();
+    }
+    // tub rim
+    ctx.fillStyle = '#2d6cb5'; roundRect(pond.x - 8, pond.y - 8, pond.w + 16, pond.h + 16, 22); ctx.fill();
+    // water
+    const wg = ctx.createLinearGradient(0, pond.y, 0, pond.y + pond.h);
+    wg.addColorStop(0, '#2aa3b3'); wg.addColorStop(1, '#16707e');
+    ctx.fillStyle = wg; roundRect(pond.x, pond.y, pond.w, pond.h, 16); ctx.fill();
+    ctx.save(); roundRect(pond.x, pond.y, pond.w, pond.h, 16); ctx.clip();
+    // caustics
+    if (!reduce) {
+      ctx.strokeStyle = 'rgba(255,255,255,.06)'; ctx.lineWidth = 2;
+      for (let i = 0; i < 9; i++) {
+        ctx.beginPath();
+        for (let x = pond.x; x <= pond.x + pond.w; x += 24) {
+          const y = pond.y + (i + 0.5) * pond.h / 9 + Math.sin(x / 50 + now / 900 + i) * 6;
+          x === pond.x ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+    }
+    for (const f of G.fish) drawFish(f);
+    for (const r of G.ripples) { ctx.strokeStyle = `rgba(255,255,255,${r.life * 0.5})`; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(r.x, r.y, r.r, 0, TAU); ctx.stroke(); }
+    ctx.restore();
+
+    // poi
+    const p = G.poi;
+    if (G.running || !G.over) {
+      const down = p.down;
+      const k = G.dura / 100;
+      ctx.save(); ctx.translate(p.x, p.y);
+      // handle
+      ctx.strokeStyle = '#e8e2d0'; ctx.lineWidth = 6; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(POI_R * 0.7, POI_R * 0.7); ctx.lineTo(POI_R * 1.7, POI_R * 1.7); ctx.stroke();
+      // paper
+      if (G.dura > 0 && !G.torn) {
+        ctx.fillStyle = down ? `rgba(246,241,230,${0.25 + 0.2 * k})` : 'rgba(246,241,230,.55)';
+        ctx.beginPath(); ctx.arc(0, 0, POI_R, 0, TAU); ctx.fill();
+        if (k < 0.4) { // cracks
+          ctx.strokeStyle = 'rgba(120,80,60,.5)'; ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.moveTo(-POI_R * 0.5, -POI_R * 0.2); ctx.lineTo(0, 0); ctx.lineTo(POI_R * 0.3, POI_R * 0.45); ctx.stroke();
+        }
+      } else {
+        ctx.fillStyle = 'rgba(246,241,230,.4)';
+        ctx.beginPath(); ctx.moveTo(POI_R, 0); ctx.arc(0, 0, POI_R, 0, 0.9); ctx.lineTo(POI_R * 0.4, POI_R * 0.1); ctx.closePath(); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(-POI_R, 0); ctx.arc(0, 0, POI_R, Math.PI, Math.PI + 0.7); ctx.lineTo(-POI_R * 0.5, -POI_R * 0.1); ctx.closePath(); ctx.fill();
+      }
+      // rim
+      ctx.strokeStyle = down ? '#ffd36b' : '#e8e2d0'; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(0, 0, POI_R, 0, TAU); ctx.stroke();
+      ctx.restore();
+      if (G.torn > 0 && G.tearMsg) {
+        ctx.fillStyle = `rgba(255,122,92,${Math.min(1, G.torn * 2)})`; ctx.font = '900 18px ' + getComputedStyle(document.body).fontFamily;
+        ctx.textAlign = 'center'; ctx.fillText(G.tearMsg, p.x, p.y - POI_R - 14);
+      }
+    }
+    for (const q of G.pops) {
+      ctx.fillStyle = `rgba(255,211,107,${q.life})`; ctx.font = '900 20px ' + getComputedStyle(document.body).fontFamily;
+      ctx.textAlign = 'center'; ctx.fillText('+' + q.t, q.x, q.y);
+    }
+  }
+
+  let lastHud = 0;
+  function hud(now) {
+    if (!G.running || now - lastHud < 80) return; lastHud = now;
+    $('score').textContent = G.score; $('time').textContent = Math.ceil(G.time);
+    $('dura').style.transform = `scaleX(${Math.max(0, G.dura) / 100})`;
+    $('bar').classList.toggle('low', G.dura < 35);
+  }
+  let prev = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - prev) / 1000); prev = now;
+    if (G.running) update(dt);
+    else for (const f of G.fish) { f.a += Math.sin(now / 1000 + f.wig) * dt; f.x += Math.cos(f.a) * 20 * dt; f.y += Math.sin(f.a) * 20 * dt; f.wig += dt * 6;
+      f.x = Math.max(pond.x + 20, Math.min(pond.x + pond.w - 20, f.x)); f.y = Math.max(pond.y + 20, Math.min(pond.y + pond.h - 20, f.y)); }
+    draw(now); hud(now);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
