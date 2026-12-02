@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>廟會鼓陣</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&family=Noto+Serif+TC:wght@900&display=swap">
+<style>
+/* Layout: three falling-note lanes centered on a temple-red ground, hit line near the bottom; HUD on top. Single look: festival night. */
+:root {
+  --ground: #2a0f0c;
+  --lacquer: #8e1f17;
+  --gold: #f0bd4f;
+  --cream: #fff4dc;
+  --dim: #c9a98a;
+  --font: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  --display: "Noto Serif TC", "Songti TC", serif;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--ground); color: var(--cream); font-family: var(--font); overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+.hud { position: fixed; top: 0; left: 0; right: 0; display: flex; gap: 18px; align-items: center; flex-wrap: wrap;
+  padding-top: calc(env(safe-area-inset-top, 0px) + 12px); padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  pointer-events: none; font-variant-numeric: tabular-nums; }
+.stat { display: flex; flex-direction: column; gap: 2px; }
+.stat .k { font-size: 11px; letter-spacing: .12em; color: var(--dim); }
+.stat .v { font-size: 20px; font-weight: 900; }
+.pause { pointer-events: auto; margin-left: auto; font: inherit; font-size: 13px; color: var(--cream); background: transparent; border: 1px solid #7a3a2c; border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+.overlay { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(42,15,12,.82); overflow-y: auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 24px; }
+.card { width: min(440px, 100%); display: flex; flex-direction: column; gap: 14px; }
+.card h2 { margin: 0; font-family: var(--display); font-size: clamp(42px, 12vw, 68px); line-height: 1.05; letter-spacing: .08em; color: var(--gold); text-shadow: 0 0 30px rgba(240,189,79,.3); }
+.card p { margin: 0; line-height: 1.75; color: var(--dim); font-size: 15px; }
+.keys { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; text-align: center; font-size: 13px; }
+.keys div { border: 1px solid #7a3a2c; border-radius: 6px; padding: 8px 4px; line-height: 1.5; }
+.keys b { display: block; font-size: 16px; color: var(--gold); }
+.diff { display: flex; gap: 8px; flex-wrap: wrap; }
+.diff button { font: inherit; font-weight: 900; font-size: 17px; letter-spacing: .1em; cursor: pointer; border-radius: 4px; padding: 11px 20px;
+  background: var(--lacquer); color: var(--cream); border: 1px solid var(--gold); }
+.diff button span { display: block; font-size: 11px; font-weight: 400; letter-spacing: 0; color: var(--dim); }
+button:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+.grade { font-family: var(--display); font-size: 84px; line-height: 1; color: var(--gold); }
+.result { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; font-variant-numeric: tabular-nums; }
+.result .v { font-size: 22px; font-weight: 900; }
+.row2 { display: flex; gap: 26px; font-variant-numeric: tabular-nums; flex-wrap: wrap; }
+.row2 .v { font-size: 28px; font-weight: 900; }
+.small { font-size: 12px; color: var(--dim); }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<div class="hud" id="hud" hidden>
+  <div class="stat"><span class="k">分數</span><span class="v" id="score">0</span></div>
+  <div class="stat"><span class="k">連擊</span><span class="v" id="combo">0</span></div>
+  <div class="stat"><span class="k">進度</span><span class="v" id="prog">0%</span></div>
+  <button class="pause" id="pauseBtn" type="button">暫停</button>
+</div>
+
+<div class="overlay" id="intro">
+  <div class="card">
+    <h2>廟會鼓陣</h2>
+    <p>鼓點從上方落下，在它碰到金色判定線的瞬間敲下去。越準分數越高，連擊越長加成越多。這個遊戲有聲音，請打開喇叭。</p>
+    <div class="keys">
+      <div><b>左鼓</b>F 或 ←<br>點左邊</div>
+      <div><b>中鼓</b>J 或 ↓<br>點中間</div>
+      <div><b>銅鈸</b>K 或 →<br>點右邊</div>
+    </div>
+    <div class="diff">
+      <button type="button" data-d="0">慢板<span>90 拍／分</span></button>
+      <button type="button" data-d="1">中板<span>110 拍／分</span></button>
+      <button type="button" data-d="2">快板<span>132 拍／分</span></button>
+    </div>
+    <p class="small" id="bestLine"></p>
+  </div>
+</div>
+
+<div class="overlay" id="over" hidden>
+  <div class="card">
+    <div class="grade" id="grade">A</div>
+    <div class="row2">
+      <div class="stat"><span class="k">分數</span><span class="v" id="fScore">0</span></div>
+      <div class="stat"><span class="k">準確率</span><span class="v" id="fAcc">0%</span></div>
+      <div class="stat"><span class="k">最大連擊</span><span class="v" id="fMax">0</span></div>
+    </div>
+    <div class="result">
+      <div class="stat"><span class="k">完美</span><span class="v" id="cP">0</span></div>
+      <div class="stat"><span class="k">很好</span><span class="v" id="cG">0</span></div>
+      <div class="stat"><span class="k">普通</span><span class="v" id="cO">0</span></div>
+      <div class="stat"><span class="k">漏掉</span><span class="v" id="cM">0</span></div>
+    </div>
+    <p id="fNote"></p>
+    <div class="diff">
+      <button type="button" id="againBtn">再打一次</button>
+      <button type="button" id="menuBtn">換速度</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  const $ = id => document.getElementById(id);
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let W, H, DPR, LANE_W, LX0, HIT_Y;
+  function resize() {
+    DPR = Math.min(devicePixelRatio || 1, 2); W = innerWidth; H = innerHeight;
+    cv.width = W * DPR | 0; cv.height = H * DPR | 0; ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    LANE_W = Math.min(120, (W - 32) / 3); LX0 = (W - LANE_W * 3) / 2; HIT_Y = H * 0.8;
+  }
+  addEventListener('resize', resize); resize();
+
+  const DIFFS = [
+    { name: '慢板', bpm: 90, beats: 72, pBeat: 0.75, pHalf: 0.12, pChord: 0, scroll: 340 },
+    { name: '中板', bpm: 110, beats: 96, pBeat: 0.85, pHalf: 0.3, pChord: 0.06, scroll: 430 },
+    { name: '快板', bpm: 132, beats: 120, pBeat: 0.9, pHalf: 0.45, pChord: 0.12, scroll: 540 },
+  ];
+  const WIN = { perfect: 0.05, great: 0.1, ok: 0.15 };
+  const LANE_COLORS = ['#d9482b', '#f0bd4f', '#c9d3d9'];
+
+  let best = [0, 0, 0];
+  try { best = JSON.parse(localStorage.getItem('templeDrumsBest')) || best; } catch (e) {}
+  const showBest = () => { $('bestLine').textContent = best.some(Boolean) ? `最佳紀錄：慢板 ${best[0]}、中板 ${best[1]}、快板 ${best[2]}` : ''; };
+  showBest();
+
+  // ---------- audio ----------
+  let actx = null, noiseBuf = null;
+  function ensureAudio() {
+    if (actx) { if (actx.state === 'suspended') actx.resume(); return; }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    actx = new AC();
+    noiseBuf = actx.createBuffer(1, actx.sampleRate * 0.5, actx.sampleRate);
+    const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  const clock = () => actx ? actx.currentTime : performance.now() / 1000;
+  function drum(when, f0, f1, dur, gain) {
+    if (!actx) return;
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.frequency.setValueAtTime(f0, when); o.frequency.exponentialRampToValueAtTime(f1, when + dur);
+    g.gain.setValueAtTime(gain, when); g.gain.exponentialRampToValueAtTime(0.001, when + dur);
+    o.connect(g).connect(actx.destination); o.start(when); o.stop(when + dur + 0.02);
+  }
+  function noise(when, freq, q, dur, gain, type = 'highpass') {
+    if (!actx) return;
+    const s = actx.createBufferSource(), f = actx.createBiquadFilter(), g = actx.createGain();
+    s.buffer = noiseBuf; f.type = type; f.frequency.value = freq; f.Q.value = q;
+    g.gain.setValueAtTime(gain, when); g.gain.exponentialRampToValueAtTime(0.001, when + dur);
+    s.connect(f).connect(g).connect(actx.destination); s.start(when); s.stop(when + dur + 0.02);
+  }
+  const LANE_SOUND = [
+    t => { drum(t, 120, 50, 0.35, 0.9); },
+    t => { drum(t, 210, 110, 0.18, 0.6); noise(t, 1800, 0.8, 0.06, 0.25, 'bandpass'); },
+    t => { noise(t, 6000, 0.5, 0.35, 0.35); noise(t, 3200, 4, 0.2, 0.15, 'bandpass'); },
+  ];
+  function tick(t, accent) { drum(t, accent ? 1400 : 1000, accent ? 900 : 700, 0.04, accent ? 0.12 : 0.06); if (accent) drum(t, 70, 40, 0.5, 0.35); }
+
+  // ---------- game ----------
+  let G = null, diffIdx = 1;
+  function makeChart(D) {
+    const notes = [], spb = 60 / D.bpm;
+    for (let b = 4; b < 4 + D.beats; b++) {
+      const section = Math.floor((b - 4) / 16) % 4;
+      const dens = section === 3 ? 1.15 : section === 0 ? 0.85 : 1;
+      if (Math.random() < D.pBeat * dens) {
+        const lane = (b % 4 === 0 && Math.random() < 0.6) ? 0 : Math.random() * 3 | 0;
+        notes.push({ t: b * spb, lane });
+        if (Math.random() < D.pChord) notes.push({ t: b * spb, lane: (lane + 1 + (Math.random() * 2 | 0)) % 3 });
+      }
+      if (Math.random() < D.pHalf * dens) notes.push({ t: (b + 0.5) * spb, lane: Math.random() * 3 | 0 });
+    }
+    notes.sort((a, b) => a.t - b.t);
+    return notes.map(n => ({ ...n, judged: false, res: null }));
+  }
+
+  function start(d) {
+    diffIdx = d; ensureAudio();
+    const D = DIFFS[d];
+    G = { D, notes: makeChart(D), t0: clock() + 0.8, score: 0, combo: 0, maxCombo: 0, counts: { perfect: 0, great: 0, ok: 0, miss: 0 },
+      nextTick: 0, flashes: [0, 0, 0], popups: [], running: true, paused: false, endAt: 0 };
+    const spb = 60 / D.bpm;
+    G.endAt = (4 + D.beats + 2) * spb;
+    $('intro').hidden = true; $('over').hidden = true; $('hud').hidden = false; $('pauseBtn').textContent = '暫停';
+  }
+  document.querySelectorAll('#intro [data-d]').forEach(b => b.onclick = () => start(+b.dataset.d));
+  $('againBtn').onclick = () => start(diffIdx);
+  $('menuBtn').onclick = () => { $('over').hidden = true; $('intro').hidden = false; };
+
+  function songTime() { return clock() - G.t0; }
+
+  function togglePause() {
+    if (!G || !G.running) return;
+    G.paused = !G.paused;
+    if (actx) { G.paused ? actx.suspend() : actx.resume(); }
+    else if (G.paused) G.pausedAt = clock(); else G.t0 += clock() - G.pausedAt;
+    $('pauseBtn').textContent = G.paused ? '繼續' : '暫停';
+  }
+  $('pauseBtn').onclick = togglePause;
+  document.addEventListener('visibilitychange', () => { if (document.hidden && G && G.running && !G.paused) togglePause(); });
+
+  function hitLane(lane) {
+    if (!G || !G.running || G.paused) return;
+    const now = songTime();
+    G.flashes[lane] = 1;
+    LANE_SOUND[lane](clock());
+    let target = null;
+    for (const n of G.notes) {
+      if (n.judged || n.lane !== lane) continue;
+      if (n.t - now > WIN.ok) break;
+      if (Math.abs(n.t - now) <= WIN.ok) { target = n; break; }
+    }
+    if (!target) return;
+    const diff = Math.abs(target.t - now);
+    const res = diff <= WIN.perfect ? 'perfect' : diff <= WIN.great ? 'great' : 'ok';
+    target.judged = true; target.res = res;
+    G.counts[res]++; G.combo++; G.maxCombo = Math.max(G.maxCombo, G.combo);
+    const base = { perfect: 300, great: 150, ok: 50 }[res];
+    G.score += Math.round(base * (1 + Math.min(G.combo, 50) / 50));
+    G.popups.push({ lane, text: { perfect: '完美', great: '很好', ok: '普通' }[res], life: 0.5, res });
+  }
+  const KEYMAP = { f: 0, arrowleft: 0, a: 0, s: 0, j: 1, arrowdown: 1, ' ': 1, d: 1, k: 2, arrowright: 2, l: 2 };
+  addEventListener('keydown', e => {
+    if (e.repeat) return;
+    const k = e.key.toLowerCase();
+    if (k === 'p' || k === 'escape') { togglePause(); return; }
+    if (k in KEYMAP && G && G.running) { e.preventDefault(); hitLane(KEYMAP[k]); }
+  });
+  cv.addEventListener('pointerdown', e => {
+    const lane = Math.floor((e.clientX - LX0) / LANE_W);
+    hitLane(Math.max(0, Math.min(2, lane)));
+  });
+
+  function update() {
+    if (!G || !G.running || G.paused) return;
+    const now = songTime(), spb = 60 / G.D.bpm;
+    // schedule metronome ticks ahead
+    while (G.nextTick * spb < now + 0.2) {
+      const t = G.t0 + G.nextTick * spb;
+      if (t >= clock() - 0.01 && G.nextTick * spb < G.endAt - 2 * spb) tick(t, G.nextTick % 4 === 0);
+      G.nextTick++;
+    }
+    for (const n of G.notes) {
+      if (n.judged) continue;
+      if (now - n.t > WIN.ok) {
+        n.judged = true; n.res = 'miss'; G.counts.miss++; G.combo = 0;
+        G.popups.push({ lane: n.lane, text: '漏掉', life: 0.5, res: 'miss' });
+      } else if (n.t > now) break;
+    }
+    if (now > G.endAt) finish();
+  }
+
+  function finish() {
+    G.running = false;
+    const c = G.counts, total = G.notes.length;
+    const acc = total ? (c.perfect + c.great * 0.7 + c.ok * 0.3) / total : 0;
+    const grade = acc >= 0.95 ? 'S' : acc >= 0.85 ? 'A' : acc >= 0.7 ? 'B' : acc >= 0.5 ? 'C' : 'D';
+    const isBest = G.score > (best[diffIdx] || 0);
+    if (isBest) { best[diffIdx] = G.score; try { localStorage.setItem('templeDrumsBest', JSON.stringify(best)); } catch (e) {} }
+    $('grade').textContent = grade;
+    $('fScore').textContent = G.score; $('fAcc').textContent = (acc * 100).toFixed(1) + '%'; $('fMax').textContent = G.maxCombo;
+    $('cP').textContent = c.perfect; $('cG').textContent = c.great; $('cO').textContent = c.ok; $('cM').textContent = c.miss;
+    $('fNote').textContent = `${G.D.name}，共 ${total} 個鼓點。` + (isBest ? ' 新紀錄。' : '');
+    $('hud').hidden = true; $('over').hidden = false; showBest(); $('againBtn').focus();
+  }
+
+  function draw(dt, now) {
+    ctx.fillStyle = '#2a0f0c'; ctx.fillRect(0, 0, W, H);
+    // lantern glow top corners
+    for (const x of [W * 0.1, W * 0.9]) {
+      const g = ctx.createRadialGradient(x, 40, 0, x, 40, 220); g.addColorStop(0, 'rgba(217,72,43,.35)'); g.addColorStop(1, 'rgba(217,72,43,0)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    }
+    // lanes
+    for (let i = 0; i < 3; i++) {
+      const x = LX0 + i * LANE_W;
+      ctx.fillStyle = i % 2 ? 'rgba(142,31,23,.35)' : 'rgba(142,31,23,.22)';
+      ctx.fillRect(x, 0, LANE_W, H);
+      if (G) {
+        const f = G.flashes[i];
+        if (f > 0) {
+          const g = ctx.createLinearGradient(0, HIT_Y, 0, HIT_Y - 260);
+          g.addColorStop(0, `rgba(240,189,79,${0.35 * f})`); g.addColorStop(1, 'rgba(240,189,79,0)');
+          ctx.fillStyle = g; ctx.fillRect(x, HIT_Y - 260, LANE_W, 260);
+          G.flashes[i] = Math.max(0, f - dt * 5);
+        }
+      }
+    }
+    ctx.strokeStyle = 'rgba(240,189,79,.18)'; ctx.lineWidth = 1;
+    for (let i = 0; i <= 3; i++) { ctx.beginPath(); ctx.moveTo(LX0 + i * LANE_W, 0); ctx.lineTo(LX0 + i * LANE_W, H); ctx.stroke(); }
+    // hit line + drum heads
+    ctx.strokeStyle = '#f0bd4f'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(LX0, HIT_Y); ctx.lineTo(LX0 + LANE_W * 3, HIT_Y); ctx.stroke();
+    const labels = ['左鼓', '中鼓', '銅鈸'];
+    for (let i = 0; i < 3; i++) {
+      const cx = LX0 + (i + 0.5) * LANE_W, r = Math.min(34, LANE_W * 0.32);
+      ctx.strokeStyle = LANE_COLORS[i]; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(cx, HIT_Y, r, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,244,220,.6)'; ctx.font = '700 12px "Noto Sans TC", sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(labels[i], cx, HIT_Y + r + 22);
+    }
+    if (!G) return;
+    const t = songTime();
+    // beat lines
+    const spb = 60 / G.D.bpm, sc = G.D.scroll;
+    ctx.strokeStyle = 'rgba(255,244,220,.07)'; ctx.lineWidth = 1;
+    for (let b = Math.ceil(t / spb); b * spb - t < HIT_Y / sc; b++) {
+      const y = HIT_Y - (b * spb - t) * sc;
+      ctx.beginPath(); ctx.moveTo(LX0, y); ctx.lineTo(LX0 + LANE_W * 3, y); ctx.stroke();
+    }
+    // notes
+    for (const n of G.notes) {
+      if (n.judged && n.res !== 'miss') continue;
+      const dtn = n.t - t;
+      if (dtn > HIT_Y / sc + 0.1) break;
+      const y = HIT_Y - dtn * sc;
+      if (y > H + 40) continue;
+      const cx = LX0 + (n.lane + 0.5) * LANE_W, r = Math.min(28, LANE_W * 0.26);
+      ctx.globalAlpha = n.res === 'miss' ? 0.3 : 1;
+      ctx.fillStyle = LANE_COLORS[n.lane]; ctx.beginPath(); ctx.arc(cx, y, r, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(42,15,12,.35)'; ctx.beginPath(); ctx.arc(cx, y, r * 0.55, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    // countdown
+    if (t < 4 * spb && t > 0) {
+      const beatsLeft = 4 - Math.floor(t / spb);
+      ctx.fillStyle = 'rgba(240,189,79,.8)'; ctx.font = '900 56px "Noto Serif TC", serif'; ctx.textAlign = 'center';
+      ctx.fillText(String(beatsLeft), W / 2, H * 0.4);
+    }
+    // popups
+    for (let i = G.popups.length - 1; i >= 0; i--) {
+      const p = G.popups[i]; p.life -= dt; if (p.life <= 0) { G.popups.splice(i, 1); continue; }
+      ctx.globalAlpha = Math.min(1, p.life * 3);
+      ctx.fillStyle = p.res === 'miss' ? '#c9a98a' : p.res === 'perfect' ? '#f0bd4f' : '#fff4dc';
+      ctx.font = '900 18px "Noto Sans TC", sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(p.text, LX0 + (p.lane + 0.5) * LANE_W, HIT_Y - 60 - (reduce ? 0 : (0.5 - p.life) * 40));
+      ctx.globalAlpha = 1;
+    }
+    if (G.combo >= 5) {
+      ctx.fillStyle = 'rgba(255,244,220,.15)'; ctx.font = '900 72px "Noto Serif TC", serif'; ctx.textAlign = 'center';
+      ctx.fillText(G.combo, W / 2, H * 0.36);
+    }
+    if (G.paused) { ctx.fillStyle = 'rgba(42,15,12,.6)'; ctx.fillRect(0, 0, W, H); ctx.fillStyle = '#fff4dc'; ctx.font = '900 30px "Noto Serif TC", serif'; ctx.textAlign = 'center'; ctx.fillText('暫停中', W / 2, H / 2); }
+  }
+
+  let prev = performance.now(), lastHud = 0;
+  function frame(now) {
+    const dt = Math.min(0.05, (now - prev) / 1000); prev = now;
+    update(); draw(dt, now);
+    if (G && G.running && now - lastHud > 80) {
+      lastHud = now;
+      $('score').textContent = G.score; $('combo').textContent = G.combo;
+      $('prog').textContent = Math.max(0, Math.min(100, Math.round(songTime() / G.endAt * 100))) + '%';
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

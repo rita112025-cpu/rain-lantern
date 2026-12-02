@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>蒸籠疊高</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&display=swap">
+<style>
+/* Layout: one tall kitchen scene on canvas; the stack rises from a stove at the bottom, big layer count at top. Single look: warm dim-sum kitchen. */
+:root {
+  --tile: #e9e2d2;
+  --bamboo: #c8954f;
+  --bamboo-dark: #8a5d27;
+  --ink: #2b241b;
+  --ink-dim: #6e6253;
+  --red: #b5302a;
+  --font: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+}
+html, body { height: 100%; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--tile); color: var(--ink); font-family: var(--font); overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+.overlay { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(43,36,27,.5);
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.card { width: min(400px, 100%); background: #fbf8f1; border-radius: 8px; padding: 24px; display: flex; flex-direction: column; gap: 12px; border-top: 6px solid var(--red); }
+.card h2 { margin: 0; font-size: 34px; font-weight: 900; letter-spacing: .1em; }
+.card p { margin: 0; line-height: 1.75; color: var(--ink-dim); font-size: 15px; }
+.card ul { margin: 0; padding-left: 1.2em; line-height: 1.8; font-size: 14px; }
+.result { display: flex; gap: 26px; font-variant-numeric: tabular-nums; }
+.result .stat { display: flex; flex-direction: column; }
+.result .k { font-size: 11px; letter-spacing: .12em; color: var(--ink-dim); }
+.result .v { font-size: 30px; font-weight: 900; }
+.go { align-self: flex-start; font: inherit; font-weight: 900; font-size: 17px; letter-spacing: .12em; cursor: pointer; background: var(--red); color: #fff; border: 0; border-radius: 4px; padding: 11px 24px; }
+button:focus-visible { outline: 3px solid var(--bamboo); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<div class="overlay" id="intro">
+  <div class="card">
+    <h2>蒸籠疊高</h2>
+    <p>蒸籠在上方左右滑動，按一下就放下去。沒對齊的部分會被切掉，下一層就變窄。看你能疊幾層。</p>
+    <ul>
+      <li>點畫面任何地方，或按空白鍵放下</li>
+      <li>幾乎完全對齊算「完美」，不會被切</li>
+      <li>連續 3 次完美，蒸籠會變寬一點</li>
+      <li>疊越高，滑得越快</li>
+    </ul>
+    <button class="go" id="startBtn" type="button">開蒸</button>
+    <p id="bestLine"></p>
+  </div>
+</div>
+
+<div class="overlay" id="over" hidden>
+  <div class="card">
+    <h2>倒了</h2>
+    <div class="result">
+      <div class="stat"><span class="k">層數</span><span class="v" id="fLayers">0</span></div>
+      <div class="stat"><span class="k">完美</span><span class="v" id="fPerfect">0</span></div>
+      <div class="stat"><span class="k">最佳</span><span class="v" id="fBest">0</span></div>
+    </div>
+    <p id="fNote"></p>
+    <button class="go" id="againBtn" type="button">再疊一次</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  const $ = id => document.getElementById(id);
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const LH = 30;
+  let W, H, DPR, W0, BASE_Y;
+  function resize() {
+    DPR = Math.min(devicePixelRatio || 1, 2); W = innerWidth; H = innerHeight;
+    cv.width = W * DPR | 0; cv.height = H * DPR | 0; ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    W0 = Math.min(240, W * 0.55); BASE_Y = H - 90;
+  }
+  addEventListener('resize', resize); resize();
+
+  let best = 0;
+  try { best = +localStorage.getItem('steamerStackBest') || 0; } catch (e) {}
+  const showBest = () => { $('bestLine').textContent = best ? `最佳紀錄：${best} 層` : ''; };
+  showBest();
+
+  let G;
+  function newGame() {
+    const x = (W - W0) / 2;
+    return { running: false, over: false, stack: [{ x, w: W0 }], mover: null, cam: 0, debris: [], steam: [], perfectRun: 0, perfects: 0, flash: 0, msg: null };
+  }
+  function spawnMover() {
+    const top = G.stack[G.stack.length - 1];
+    const fromLeft = G.stack.length % 2 === 0;
+    const v = Math.min(560, 170 + (G.stack.length - 1) * 9);
+    G.mover = { x: fromLeft ? -top.w * 0.2 : W - top.w * 0.8, w: top.w, dir: fromLeft ? 1 : -1, v };
+  }
+  function start() {
+    G = newGame(); G.running = true; spawnMover();
+    $('intro').hidden = true; $('over').hidden = true;
+  }
+  G = newGame();
+  $('startBtn').onclick = start; $('againBtn').onclick = start;
+
+  function drop() {
+    if (!G.running || !G.mover) return;
+    const m = G.mover, top = G.stack[G.stack.length - 1];
+    const left = Math.max(m.x, top.x), right = Math.min(m.x + m.w, top.x + top.w);
+    const overlap = right - left;
+    const yLayer = G.stack.length;
+    if (overlap <= 0) {
+      G.debris.push({ x: m.x, w: m.w, y: yLayer, vy: 0, vx: m.dir * 60, rot: 0, vr: m.dir * 2 });
+      G.mover = null; G.running = false;
+      setTimeout(end, 700);
+      return;
+    }
+    if (Math.abs(m.x - top.x) <= 5) {
+      G.perfectRun++; G.perfects++;
+      let w = top.w, x = top.x;
+      if (G.perfectRun % 3 === 0) { const grow = Math.min(14, W0 - w); x -= grow / 2; w += grow; G.msg = { text: '完美 ×3，變寬了', life: 1 }; }
+      else G.msg = { text: '完美', life: 0.7 };
+      G.stack.push({ x, w }); G.flash = 1;
+    } else {
+      G.perfectRun = 0;
+      G.stack.push({ x: left, w: overlap });
+      // trimmed piece
+      if (m.x < top.x) G.debris.push({ x: m.x, w: top.x - m.x, y: yLayer, vy: 0, vx: -40, rot: 0, vr: -1.5 });
+      if (m.x + m.w > top.x + top.w) G.debris.push({ x: top.x + top.w, w: m.x + m.w - (top.x + top.w), y: yLayer, vy: 0, vx: 40, rot: 0, vr: 1.5 });
+    }
+    for (let i = 0; i < 5; i++) G.steam.push({ x: left + Math.random() * overlap, y: yLayer, life: 1.2 + Math.random(), r: 8 + Math.random() * 10 });
+    spawnMover();
+  }
+  function end() {
+    G.over = true;
+    const layers = G.stack.length - 1;
+    const isBest = layers > best;
+    if (isBest) { best = layers; try { localStorage.setItem('steamerStackBest', String(best)); } catch (e) {} }
+    $('fLayers').textContent = layers; $('fPerfect').textContent = G.perfects; $('fBest').textContent = best;
+    $('fNote').textContent = isBest ? '新紀錄。' : '';
+    $('over').hidden = false; showBest(); $('againBtn').focus();
+  }
+
+  addEventListener('keydown', e => {
+    if (e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowDown') {
+      if (G.running) { e.preventDefault(); drop(); }
+    }
+  });
+  cv.addEventListener('pointerdown', drop);
+
+  // screen y of a layer's bottom edge
+  const layerY = i => BASE_Y - i * LH + G.cam;
+
+  function update(dt) {
+    if (G.mover) {
+      const m = G.mover;
+      m.x += m.dir * m.v * dt;
+      const minX = -m.w * 0.3, maxX = W - m.w * 0.7;
+      if (m.x < minX) { m.x = minX; m.dir = 1; }
+      if (m.x > maxX) { m.x = maxX; m.dir = -1; }
+    }
+    const target = Math.max(0, (G.stack.length - Math.floor((BASE_Y - 160) / LH)) * LH + LH * 2);
+    G.cam += (target - G.cam) * Math.min(1, dt * 4);
+    for (let i = G.debris.length - 1; i >= 0; i--) {
+      const d = G.debris[i]; d.vy += 900 * dt; d.x += d.vx * dt; d.y -= d.vy * dt / LH; d.rot += d.vr * dt;
+      if (layerY(d.y) > H + 100) G.debris.splice(i, 1);
+    }
+    for (let i = G.steam.length - 1; i >= 0; i--) { const s = G.steam[i]; s.life -= dt; s.y += dt * 1.2; s.r += dt * 10; if (s.life <= 0) G.steam.splice(i, 1); }
+    G.flash = Math.max(0, G.flash - dt * 3);
+    if (G.msg) { G.msg.life -= dt; if (G.msg.life <= 0) G.msg = null; }
+  }
+
+  function basket(x, yBottom, w, alpha = 1, rot = 0) {
+    ctx.save(); ctx.globalAlpha = alpha;
+    ctx.translate(x + w / 2, yBottom - LH / 2); ctx.rotate(rot);
+    const hx = -w / 2, hy = -LH / 2;
+    ctx.fillStyle = '#c8954f'; ctx.fillRect(hx, hy, w, LH);
+    ctx.fillStyle = '#b07f3e'; ctx.fillRect(hx, hy + LH - 7, w, 7);
+    ctx.fillStyle = '#ddb072'; ctx.fillRect(hx, hy, w, 4);
+    ctx.strokeStyle = 'rgba(138,93,39,.6)'; ctx.lineWidth = 1;
+    ctx.beginPath(); for (let sx = hx + 10; sx < hx + w - 4; sx += 12) { ctx.moveTo(sx, hy + 6); ctx.lineTo(sx, hy + LH - 9); } ctx.stroke();
+    ctx.strokeStyle = '#8a5d27'; ctx.lineWidth = 1.5; ctx.strokeRect(hx + 0.5, hy + 0.5, w - 1, LH - 1);
+    ctx.restore();
+  }
+
+  function draw(now) {
+    // wall gradient darkens as stack climbs
+    const k = Math.min(1, G.cam / 2400);
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, `rgb(${233 - 120 * k | 0},${226 - 130 * k | 0},${210 - 110 * k | 0})`);
+    g.addColorStop(1, '#e9e2d2');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    // tile grid
+    ctx.strokeStyle = 'rgba(43,36,27,.06)'; ctx.lineWidth = 1;
+    const tile = 48, off = G.cam % tile;
+    ctx.beginPath();
+    for (let y = off - tile; y < H; y += tile) { ctx.moveTo(0, y); ctx.lineTo(W, y); }
+    for (let x = 0; x < W; x += tile) { ctx.moveTo(x, 0); ctx.lineTo(x, H); }
+    ctx.stroke();
+    // stove + wok
+    const sy = BASE_Y + G.cam;
+    if (sy < H + 100) {
+      ctx.fillStyle = '#3a332b'; ctx.fillRect(0, sy, W, H - sy + 200);
+      ctx.fillStyle = '#56493b'; ctx.beginPath(); ctx.ellipse(W / 2, sy + 6, W0 * 0.7, 22, 0, 0, Math.PI); ctx.fill();
+      if (!reduce) for (let i = 0; i < 7; i++) {
+        const fx = W / 2 + (i - 3) * W0 * 0.16, fh = 14 + Math.sin(now / 90 + i) * 5;
+        ctx.fillStyle = 'rgba(80,140,255,.7)'; ctx.beginPath(); ctx.ellipse(fx, sy + 40, 6, fh, 0, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    // stack
+    G.stack.forEach((s, i) => { if (i === 0) return; const y = layerY(i - 1); if (y < -LH || y - LH > H) return; basket(s.x, y, s.w); });
+    // base plate (layer 0 footprint)
+    const b0 = G.stack[0];
+    ctx.fillStyle = '#8a8277'; ctx.fillRect(b0.x - 10, layerY(0) - 2, b0.w + 20, 6);
+    // perfect flash
+    if (G.flash > 0 && G.stack.length > 1) {
+      const t = G.stack[G.stack.length - 1], y = layerY(G.stack.length - 2);
+      ctx.strokeStyle = `rgba(255,255,255,${G.flash})`; ctx.lineWidth = 3; ctx.strokeRect(t.x - 4, y - LH - 4, t.w + 8, LH + 8);
+    }
+    // mover + lid
+    if (G.mover) {
+      const m = G.mover, y = layerY(G.stack.length - 1) - 70;
+      ctx.strokeStyle = 'rgba(43,36,27,.25)'; ctx.setLineDash([4, 6]); ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(m.x, y); ctx.lineTo(m.x, layerY(G.stack.length - 1)); ctx.moveTo(m.x + m.w, y); ctx.lineTo(m.x + m.w, layerY(G.stack.length - 1)); ctx.stroke(); ctx.setLineDash([]);
+      basket(m.x, y, m.w);
+    }
+    // debris
+    for (const d of G.debris) basket(d.x, layerY(d.y - 1), d.w, 0.9, d.rot);
+    // steam
+    for (const s of G.steam) {
+      const y = layerY(s.y);
+      ctx.fillStyle = `rgba(255,255,255,${Math.max(0, s.life) * 0.35})`;
+      ctx.beginPath(); ctx.arc(s.x, y - LH, s.r, 0, Math.PI * 2); ctx.fill();
+    }
+    // count
+    if (G.running || G.over) {
+      ctx.fillStyle = 'rgba(43,36,27,.85)'; ctx.textAlign = 'center';
+      ctx.font = '900 54px "Noto Sans TC", sans-serif';
+      ctx.fillText(G.stack.length - 1, W / 2, 96);
+      ctx.font = '700 12px "Noto Sans TC", sans-serif'; ctx.fillStyle = 'rgba(43,36,27,.6)';
+      ctx.fillText('層', W / 2, 116);
+      if (G.msg) { ctx.globalAlpha = Math.min(1, G.msg.life * 2); ctx.fillStyle = '#b5302a'; ctx.font = '900 18px "Noto Sans TC", sans-serif'; ctx.fillText(G.msg.text, W / 2, 146); ctx.globalAlpha = 1; }
+    }
+  }
+
+  let prev = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - prev) / 1000); prev = now;
+    update(dt); draw(now);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
