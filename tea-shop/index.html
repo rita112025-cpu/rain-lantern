@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>手搖飲店</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap">
+<style>
+/* Layout: shop counter. Order ticket on the left, cup + ingredient rows on the right; stacks to one column on phones. Single bright look. */
+:root {
+  --wall: #f3efe6;
+  --counter: #ffffff;
+  --ink: #2a2622;
+  --ink-dim: #6f675d;
+  --brand: #1f7a5c;
+  --brand-soft: #dcefe6;
+  --ticket: #fff8d9;
+  --bad: #c8412f;
+  --line: #e2dccf;
+  --font: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+}
+html, body { height: 100%; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--wall); color: var(--ink); font-family: var(--font); -webkit-tap-highlight-color: transparent; }
+.wrap { max-width: 980px; margin: 0 auto; padding-block: 16px 32px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; gap: 16px; }
+header { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.logo { font-weight: 900; font-size: 24px; letter-spacing: .12em; background: var(--brand); color: #fff; padding: 4px 14px 6px; border-radius: 4px; }
+.stats { display: flex; gap: 20px; margin-left: auto; font-variant-numeric: tabular-nums; }
+.stat { display: flex; flex-direction: column; }
+.stat .k { font-size: 11px; letter-spacing: .12em; color: var(--ink-dim); }
+.stat .v { font-size: 20px; font-weight: 900; }
+.hearts { display: flex; gap: 4px; margin-top: 4px; }
+.hearts i { width: 14px; height: 14px; border-radius: 50%; background: var(--bad); }
+.hearts i.lost { background: var(--line); }
+
+.shop { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 720px) { .shop { grid-template-columns: minmax(0, 1fr); } }
+
+.ticket-area { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.who { font-size: 14px; color: var(--ink-dim); }
+.ticket { background: var(--ticket); border: 1px dashed #d8c98a; border-radius: 6px; padding: 16px 18px; min-height: 196px; display: flex; flex-direction: column; gap: 8px; position: relative; }
+.ticket h3 { margin: 0 0 4px; font-size: 13px; letter-spacing: .2em; color: var(--ink-dim); font-weight: 700; }
+.ticket dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: 18px; }
+.ticket dt { color: var(--ink-dim); font-size: 14px; align-self: center; }
+.ticket dd { margin: 0; font-weight: 900; }
+.ticket .cover { position: absolute; inset: 0; border-radius: 6px; background: repeating-linear-gradient(45deg, #efe3ad 0 10px, #f5ebbe 10px 20px); display: grid; place-items: center; font-weight: 700; color: #8a7a3a; letter-spacing: .1em; }
+.timer { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; }
+.timer i { display: block; height: 100%; width: 100%; background: var(--brand); transform-origin: left; }
+.timer.patience i { background: #e0a13a; }
+.timer.low i { background: var(--bad); }
+.phase { font-size: 14px; font-weight: 700; min-height: 1.5em; }
+.phase.bad { color: var(--bad); }
+.phase.good { color: var(--brand); }
+
+.bench { background: var(--counter); border: 1px solid var(--line); border-radius: 8px; padding: 16px; display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 16px; align-items: start; min-width: 0; }
+@media (max-width: 460px) { .bench { grid-template-columns: minmax(0, 1fr); } .cup { justify-self: center; } }
+.cup svg { width: 120px; height: auto; display: block; }
+.rows { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.row { display: flex; flex-direction: column; gap: 6px; }
+.row .label { font-size: 12px; letter-spacing: .15em; color: var(--ink-dim); font-weight: 700; }
+.opts { display: flex; gap: 6px; flex-wrap: wrap; }
+.opts button {
+  font: inherit; font-size: 15px; font-weight: 500; cursor: pointer; min-width: 64px;
+  background: var(--wall); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px;
+}
+.opts button[aria-pressed="true"] { background: var(--brand); border-color: var(--brand); color: #fff; font-weight: 700; }
+.opts button:disabled { cursor: default; opacity: .55; }
+.opts button.should { outline: 3px solid var(--brand); outline-offset: 1px; opacity: 1; }
+.opts button.wrong { background: var(--bad); border-color: var(--bad); color: #fff; opacity: 1; }
+button:focus-visible { outline: 3px solid #e0a13a; outline-offset: 2px; }
+.actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.btn { font: inherit; font-weight: 900; font-size: 16px; letter-spacing: .1em; cursor: pointer; border-radius: 6px; padding: 11px 22px; border: 0; background: var(--brand); color: #fff; }
+.btn:disabled { opacity: .4; cursor: default; }
+.btn.ghost { background: transparent; color: var(--brand); border: 1px solid var(--brand); }
+
+.overlay { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(42,38,34,.55); padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.card { width: min(440px, 100%); background: var(--counter); border-radius: 10px; padding: 24px; display: flex; flex-direction: column; gap: 12px; }
+.card h2 { margin: 0; font-size: 30px; font-weight: 900; letter-spacing: .08em; }
+.card p { margin: 0; line-height: 1.75; color: var(--ink-dim); font-size: 15px; }
+.card ul { margin: 0; padding-left: 1.2em; line-height: 1.8; font-size: 14px; }
+.result { display: flex; gap: 26px; font-variant-numeric: tabular-nums; }
+.result .v { font-size: 30px; font-weight: 900; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <span class="logo">手搖飲店</span>
+    <div class="stats">
+      <div class="stat"><span class="k">分數</span><span class="v" id="score">0</span></div>
+      <div class="stat"><span class="k">等級</span><span class="v" id="level">1</span></div>
+      <div class="stat"><span class="k">連續</span><span class="v" id="combo">0</span></div>
+      <div class="stat"><span class="k">客訴額度</span><div class="hearts" id="hearts"></div></div>
+    </div>
+  </header>
+
+  <div class="shop">
+    <section class="ticket-area">
+      <div class="who" id="who">等待客人</div>
+      <div class="ticket">
+        <h3>點單</h3>
+        <dl id="ticketList">
+          <dt>茶底</dt><dd>－</dd><dt>甜度</dt><dd>－</dd><dt>冰塊</dt><dd>－</dd><dt>配料</dt><dd>－</dd>
+        </dl>
+        <div class="cover" id="cover" hidden>點單已收起</div>
+      </div>
+      <div class="timer" id="timer"><i id="timerFill"></i></div>
+      <div class="phase" id="phase"></div>
+    </section>
+
+    <section class="bench">
+      <div class="cup"><svg id="cup" viewBox="0 0 120 170" aria-label="飲料杯"></svg></div>
+      <div class="rows" id="rows"></div>
+    </section>
+  </div>
+  <div class="actions">
+    <button class="btn ghost" id="readyBtn" type="button">記好了</button>
+    <button class="btn" id="serveBtn" type="button" disabled>封膜出杯</button>
+  </div>
+</div>
+
+<div class="overlay" id="intro">
+  <div class="card">
+    <h2>手搖飲店</h2>
+    <p>客人的點單只會亮出幾秒。記住茶底、甜度、冰塊和配料，點單收起後，憑記憶把飲料做出來。</p>
+    <ul>
+      <li>點單亮著的時候還不能動手，記好了可以按「記好了」提早開始，有加分</li>
+      <li>做得越快分數越高；連續做對會累加倍數</li>
+      <li>做錯或客人等太久會被客訴，3 次就打烊</li>
+      <li>每做對 3 杯升一級，點單亮的時間更短</li>
+    </ul>
+    <button class="btn" id="startBtn" type="button">開店</button>
+    <p id="bestLine"></p>
+  </div>
+</div>
+
+<div class="overlay" id="over" hidden>
+  <div class="card">
+    <h2>打烊了</h2>
+    <div class="result">
+      <div class="stat"><span class="k">分數</span><span class="v" id="fScore">0</span></div>
+      <div class="stat"><span class="k">做對</span><span class="v" id="fServed">0</span></div>
+      <div class="stat"><span class="k">最佳</span><span class="v" id="fBest">0</span></div>
+    </div>
+    <p id="fNote"></p>
+    <button class="btn" id="againBtn" type="button">明天再開</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const ATTRS = [
+    { key: 'tea', label: '茶底', opts: ['紅茶', '綠茶', '烏龍', '奶茶'] },
+    { key: 'sugar', label: '甜度', opts: ['無糖', '微糖', '半糖', '全糖'] },
+    { key: 'ice', label: '冰塊', opts: ['去冰', '微冰', '少冰', '正常冰'] },
+    { key: 'top', label: '配料', opts: ['不加', '珍珠', '椰果', '仙草'] },
+  ];
+  const TEA_COLOR = { '紅茶': '#b4532a', '綠茶': '#b9ae47', '烏龍': '#8a5a2b', '奶茶': '#c99b6d' };
+  const ICE_N = { '去冰': 0, '微冰': 1, '少冰': 2, '正常冰': 4 };
+
+  let best = 0;
+  try { best = +localStorage.getItem('teaShopBest') || 0; } catch (e) {}
+  const showBest = () => { $('bestLine').textContent = best ? `最佳紀錄：${best} 分` : ''; };
+  showBest();
+
+  // build option rows
+  const btns = {};
+  for (const a of ATTRS) {
+    const row = document.createElement('div'); row.className = 'row';
+    row.innerHTML = `<span class="label">${a.label}</span>`;
+    const opts = document.createElement('div'); opts.className = 'opts';
+    btns[a.key] = a.opts.map(o => {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = o; b.id = `opt-${a.key}-${o}`;
+      b.setAttribute('aria-pressed', 'false');
+      b.onclick = () => choose(a.key, o);
+      opts.appendChild(b); return b;
+    });
+    row.appendChild(opts); $('rows').appendChild(row);
+  }
+
+  let G, timerId = null;
+  function newGame() { return { score: 0, level: 1, combo: 0, served: 0, hearts: 3, n: 0, order: null, pick: {}, phase: 'idle', t: 0, tMax: 1, mistakes: [] }; }
+  G = newGame();
+
+  function memTime() { return Math.max(1.5, 4.6 - (G.level - 1) * 0.4); }
+  function patience() { return Math.max(6, 13 - (G.level - 1) * 0.9); }
+
+  function randOrder(prev) {
+    let o;
+    do { o = {}; for (const a of ATTRS) o[a.key] = a.opts[Math.random() * a.opts.length | 0]; }
+    while (prev && ATTRS.every(a => o[a.key] === prev[a.key]));
+    return o;
+  }
+
+  function renderHud() {
+    $('score').textContent = G.score; $('level').textContent = G.level; $('combo').textContent = G.combo;
+    $('hearts').innerHTML = [0, 1, 2].map(i => `<i class="${i < G.hearts ? '' : 'lost'}"></i>`).join('');
+  }
+  function renderTicket(show) {
+    const dl = $('ticketList');
+    dl.innerHTML = ATTRS.map(a => `<dt>${a.label}</dt><dd>${G.order ? G.order[a.key] : '－'}</dd>`).join('');
+    $('cover').hidden = show;
+  }
+  function renderButtons() {
+    const lock = G.phase !== 'make';
+    for (const a of ATTRS) for (const b of btns[a.key]) {
+      b.disabled = lock; b.classList.remove('should', 'wrong');
+      b.setAttribute('aria-pressed', String(G.pick[a.key] === b.textContent));
+    }
+    $('serveBtn').disabled = G.phase !== 'make' || ATTRS.some(a => !G.pick[a.key]);
+    $('readyBtn').disabled = G.phase !== 'memorize';
+  }
+  function renderCup() {
+    const p = G.pick, svg = $('cup');
+    const color = p.tea ? TEA_COLOR[p.tea] : null;
+    let s = `<defs><clipPath id="cupClip"><path d="M14 20 L106 20 L96 160 Q95 166 89 166 L31 166 Q25 166 24 160 Z"/></clipPath></defs>`;
+    s += `<g clip-path="url(#cupClip)">`;
+    if (color) s += `<rect x="0" y="40" width="120" height="130" fill="${color}" opacity=".9"/>`;
+    if (color && p.tea === '奶茶') s += `<rect x="0" y="40" width="120" height="10" fill="#e8d2b4"/>`;
+    const n = p.ice ? ICE_N[p.ice] : 0;
+    for (let i = 0; i < n; i++) s += `<rect x="${24 + (i % 2) * 34 + (i > 1 ? 12 : 0)}" y="${48 + Math.floor(i / 2) * 26}" width="26" height="22" rx="5" fill="#ffffff" opacity=".55" stroke="#ffffff"/>`;
+    if (p.top === '珍珠') for (let i = 0; i < 14; i++) s += `<circle cx="${28 + (i % 7) * 11}" cy="${156 - Math.floor(i / 7) * 10}" r="5" fill="#2a1a12"/>`;
+    if (p.top === '椰果') for (let i = 0; i < 10; i++) s += `<rect x="${26 + (i % 5) * 14}" y="${148 - Math.floor(i / 5) * 12}" width="9" height="9" fill="#f8f4e8" opacity=".85"/>`;
+    if (p.top === '仙草') for (let i = 0; i < 8; i++) s += `<rect x="${26 + (i % 4) * 17}" y="${144 - Math.floor(i / 4) * 14}" width="13" height="11" fill="#1c1712"/>`;
+    s += `</g>`;
+    s += `<path d="M14 20 L106 20 L96 160 Q95 166 89 166 L31 166 Q25 166 24 160 Z" fill="none" stroke="#2a2622" stroke-width="2.5"/>`;
+    s += `<rect x="8" y="12" width="104" height="9" rx="3" fill="${G.sealed ? '#1f7a5c' : '#e2dccf'}"/>`;
+    if (p.sugar) s += `<rect x="34" y="92" width="52" height="22" rx="4" fill="#ffffff" stroke="#2a2622"/><text x="60" y="108" text-anchor="middle" font-size="12" font-weight="700" fill="#2a2622" font-family="Noto Sans TC, sans-serif">${p.sugar}</text>`;
+    s += `<line x1="72" y1="2" x2="64" y2="150" stroke="#1f7a5c" stroke-width="7" stroke-linecap="round" opacity="${color ? 1 : .25}"/>`;
+    svg.innerHTML = s;
+  }
+
+  function setPhase(text, cls) { const p = $('phase'); p.textContent = text; p.className = 'phase' + (cls ? ' ' + cls : ''); }
+
+  function nextCustomer() {
+    G.n++; G.order = randOrder(G.order); G.pick = {}; G.sealed = false;
+    G.phase = 'memorize'; G.tMax = G.t = memTime();
+    $('who').textContent = `第 ${G.n} 位客人`;
+    $('timer').className = 'timer';
+    setPhase('記住點單');
+    renderTicket(true); renderButtons(); renderCup(); renderHud();
+  }
+  function startMaking(early) {
+    if (G.phase !== 'memorize') return;
+    G.earlyBonus = early ? Math.round(G.t * 15) : 0;
+    G.phase = 'make'; G.tMax = G.t = patience();
+    $('timer').className = 'timer patience';
+    setPhase('憑記憶做出這杯飲料');
+    renderTicket(false); renderButtons();
+    const first = btns.tea[0]; if (first) first.focus({ preventScroll: true });
+  }
+  function choose(key, val) {
+    if (G.phase !== 'make') return;
+    G.pick[key] = val; renderButtons(); renderCup();
+  }
+  function serve(timeout) {
+    if (G.phase !== 'make') return;
+    G.phase = 'result';
+    const wrong = ATTRS.filter(a => G.pick[a.key] !== G.order[a.key]);
+    renderTicket(true);
+    for (const a of ATTRS) for (const b of btns[a.key]) {
+      b.disabled = true;
+      if (b.textContent === G.order[a.key] && G.pick[a.key] !== G.order[a.key]) b.classList.add('should');
+      if (b.textContent === G.pick[a.key] && G.pick[a.key] !== G.order[a.key]) b.classList.add('wrong');
+    }
+    $('serveBtn').disabled = true; $('readyBtn').disabled = true;
+    if (!timeout && !wrong.length) {
+      G.combo++; G.served++;
+      const mult = 1 + Math.min(4, Math.floor(G.combo / 3)) * 0.5;
+      const gain = Math.round((100 + G.t * 12 + (G.earlyBonus || 0)) * mult);
+      G.score += gain; G.sealed = true; renderCup();
+      if (G.served % 3 === 0) G.level++;
+      setPhase(`做對了 +${gain}` + (mult > 1 ? `（×${mult}）` : '') + (G.served % 3 === 0 ? `，升到第 ${G.level} 級` : ''), 'good');
+    } else {
+      G.combo = 0; G.hearts--;
+      G.mistakes.push(timeout ? '等太久' : wrong.map(a => a.label).join('、'));
+      setPhase(timeout ? '客人等太久走了' : `做錯了：${wrong.map(a => `${a.label}應該是「${G.order[a.key]}」`).join('，')}`, 'bad');
+    }
+    renderHud();
+    setTimeout(() => { if (G.hearts <= 0) end(); else if (G.phase === 'result') nextCustomer(); }, wrong.length || timeout ? 2200 : 1100);
+  }
+  function end() {
+    G.phase = 'over'; clearInterval(timerId);
+    const isBest = G.score > best;
+    if (isBest) { best = G.score; try { localStorage.setItem('teaShopBest', String(best)); } catch (e) {} }
+    $('fScore').textContent = G.score; $('fServed').textContent = G.served; $('fBest').textContent = best;
+    $('fNote').textContent = `做到第 ${G.level} 級。` + (isBest ? '新紀錄。' : '');
+    $('over').hidden = false; showBest(); $('againBtn').focus();
+  }
+  function start() {
+    G = newGame(); $('intro').hidden = true; $('over').hidden = true;
+    clearInterval(timerId);
+    let last = performance.now();
+    timerId = setInterval(() => {
+      const now = performance.now(), dt = (now - last) / 1000; last = now;
+      if (document.hidden) return;
+      if (G.phase === 'memorize' || G.phase === 'make') {
+        G.t = Math.max(0, G.t - dt);
+        const k = G.t / G.tMax;
+        $('timerFill').style.transform = `scaleX(${k})`;
+        $('timer').classList.toggle('low', G.phase === 'make' && k < 0.3);
+        if (G.t <= 0) { if (G.phase === 'memorize') startMaking(false); else serve(true); }
+      }
+    }, 50);
+    nextCustomer();
+  }
+
+  $('startBtn').onclick = start; $('againBtn').onclick = start;
+  $('readyBtn').onclick = () => startMaking(true);
+  $('serveBtn').onclick = () => serve(false);
+  addEventListener('keydown', e => {
+    if (e.key === 'Enter' && G.phase === 'make' && !$('serveBtn').disabled && document.activeElement?.tagName !== 'BUTTON') serve(false);
+  });
+  renderHud(); renderCup(); renderButtons();
+})();
+</script>
+</body>
+</html>
