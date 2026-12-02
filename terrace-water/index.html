@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>梯田引水</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&family=Noto+Serif+TC:wght@900&display=swap">
+<style>
+/* Layout: square tile board centered under a header strip; footer holds controls. Single look: misty hillside terraces. */
+:root {
+  --mist: #e6ebe3;
+  --earth: #8a6a48;
+  --earth-dark: #6b5034;
+  --water: #3f8fc4;
+  --rice: #6aa84f;
+  --ink: #26302a;
+  --ink-dim: #5e6a61;
+  --font: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  --display: "Noto Serif TC", "Songti TC", serif;
+}
+html, body { height: 100%; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--mist); color: var(--ink); font-family: var(--font); overflow: hidden; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.app { height: 100%; display: flex; flex-direction: column; gap: 10px; padding-block: 12px 14px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); box-sizing: border-box; }
+header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+h1 { margin: 0; font-family: var(--display); font-size: 24px; letter-spacing: .12em; }
+.stats { display: flex; gap: 18px; margin-left: auto; font-variant-numeric: tabular-nums; }
+.stat { display: flex; flex-direction: column; }
+.stat .k { font-size: 11px; letter-spacing: .12em; color: var(--ink-dim); }
+.stat .v { font-size: 19px; font-weight: 900; }
+.board { flex: 1; min-height: 0; display: grid; place-items: center; }
+canvas { display: block; touch-action: manipulation; border-radius: 6px; }
+canvas:focus-visible { outline: 3px solid var(--water); outline-offset: 4px; }
+footer { display: flex; gap: 10px; align-items: center; justify-content: center; flex-wrap: wrap; }
+.msg { width: 100%; text-align: center; font-size: 14px; color: var(--ink-dim); min-height: 1.4em; }
+button { font: inherit; font-size: 14px; cursor: pointer; background: #fff; color: var(--ink); border: 1px solid #c7cfc5; border-radius: 6px; padding: 9px 16px; }
+button.primary { background: var(--water); color: #fff; border-color: var(--water); font-weight: 700; }
+button:focus-visible { outline: 3px solid var(--water); outline-offset: 2px; }
+.overlay { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(38,48,42,.45);
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.card { width: min(420px, 100%); background: #fbfcf9; border-radius: 8px; padding: 22px; display: flex; flex-direction: column; gap: 12px; }
+.card h2 { margin: 0; font-family: var(--display); font-size: 34px; letter-spacing: .08em; }
+.card p { margin: 0; line-height: 1.75; color: var(--ink-dim); font-size: 15px; }
+.card ul { margin: 0; padding-left: 1.2em; line-height: 1.8; font-size: 14px; }
+.card .row { display: flex; gap: 10px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>梯田引水</h1>
+    <div class="stats">
+      <div class="stat"><span class="k">第幾塊</span><span class="v" id="lvl">1</span></div>
+      <div class="stat"><span class="k">有水的田</span><span class="v" id="fields">0 / 0</span></div>
+      <div class="stat"><span class="k">轉動</span><span class="v" id="moves">0</span></div>
+    </div>
+  </header>
+  <div class="board" id="board"><canvas id="cv" tabindex="0" aria-label="梯田水道棋盤，方向鍵移動、空白鍵轉動"></canvas></div>
+  <footer>
+    <div class="msg" id="msg">點格子把水道轉 90 度，讓泉水流到每一塊田</div>
+    <button type="button" id="resetBtn">重新打亂</button>
+    <button type="button" id="skipBtn">換一塊地</button>
+  </footer>
+</div>
+
+<div class="overlay" id="intro">
+  <div class="card">
+    <h2>梯田引水</h2>
+    <p>山上的泉水要分到每一塊田。點水道格子把它轉 90 度，接成一張水網，讓水從泉眼流進所有的田。</p>
+    <ul>
+      <li>點一下格子，水道順時針轉 90 度</li>
+      <li>藍色表示已經有水；田有水會變綠</li>
+      <li>鍵盤：方向鍵移動選框，空白鍵或 Enter 轉動</li>
+      <li>每一塊地都一定接得通，越往後地越大</li>
+    </ul>
+    <div class="row"><button type="button" class="primary" id="startBtn">開始</button></div>
+    <p id="bestLine"></p>
+  </div>
+</div>
+
+<div class="overlay" id="win" hidden>
+  <div class="card">
+    <h2>水到田了</h2>
+    <p id="winNote"></p>
+    <div class="row"><button type="button" class="primary" id="nextBtn">下一塊地</button></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  const $ = id => document.getElementById(id);
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const N = 1, E = 2, S = 4, Wd = 8;
+  const DIRS = [[N, 0, -1, S], [E, 1, 0, Wd], [S, 0, 1, N], [Wd, -1, 0, E]];
+  const rot = (m, r) => { r &= 3; return ((m << r) | (m >> (4 - r))) & 15; };
+
+  let best = 0;
+  try { best = +localStorage.getItem('terraceWaterBest') || 0; } catch (e) {}
+  const showBest = () => { $('bestLine').textContent = best ? `最遠到第 ${best} 塊地` : ''; };
+  showBest();
+
+  let level = 1, P = null, moves = 0, cursor = { x: 0, y: 0 }, won = false, size = 0, cell = 0;
+
+  function dims(l) { const n = Math.min(4 + Math.floor((l - 1) / 2), 8); return { cols: n, rows: n }; }
+  function generate(l) {
+    const { cols, rows } = dims(l);
+    const mask = Array.from({ length: rows }, () => Array(cols).fill(0));
+    const seen = Array.from({ length: rows }, () => Array(cols).fill(false));
+    const sx = Math.floor(cols / 2), sy = Math.floor(rows / 2);
+    // randomized Prim spanning tree
+    const frontier = [];
+    const add = (x, y) => { seen[y][x] = true; for (const [b, dx, dy, ob] of DIRS) { const nx = x + dx, ny = y + dy; if (nx >= 0 && ny >= 0 && nx < cols && ny < rows && !seen[ny][nx]) frontier.push([x, y, b, nx, ny, ob]); } };
+    add(sx, sy);
+    while (frontier.length) {
+      const i = Math.random() * frontier.length | 0; const [x, y, b, nx, ny, ob] = frontier.splice(i, 1)[0];
+      if (seen[ny][nx]) continue;
+      mask[y][x] |= b; mask[ny][nx] |= ob; add(nx, ny);
+    }
+    const tiles = mask.map(row => row.map(m => ({ m, r: 0, anim: 0 })));
+    // scramble
+    let tries = 0;
+    do {
+      for (const row of tiles) for (const t of row) t.r = Math.random() * 4 | 0;
+      tries++;
+    } while (solvedCount(tiles, sx, sy).all && tries < 20);
+    return { cols, rows, tiles, sx, sy };
+  }
+  function cur(t) { return rot(t.m, t.r); }
+  function flow(tiles, sx, sy) {
+    const rows = tiles.length, cols = tiles[0].length;
+    const wet = Array.from({ length: rows }, () => Array(cols).fill(false));
+    const q = [[sx, sy]]; wet[sy][sx] = true;
+    while (q.length) {
+      const [x, y] = q.shift(), m = cur(tiles[y][x]);
+      for (const [b, dx, dy, ob] of DIRS) {
+        if (!(m & b)) continue;
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= cols || ny >= rows || wet[ny][nx]) continue;
+        if (cur(tiles[ny][nx]) & ob) { wet[ny][nx] = true; q.push([nx, ny]); }
+      }
+    }
+    return wet;
+  }
+  const isField = (t, x, y) => [1, 2, 4, 8].includes(t.m) && !(x === P?.sx && y === P?.sy);
+  function solvedCount(tiles, sx, sy) {
+    const wet = flow(tiles, sx, sy); let wetCount = 0, fields = 0, wetFields = 0;
+    tiles.forEach((row, y) => row.forEach((t, x) => {
+      if (wet[y][x]) wetCount++;
+      const f = [1, 2, 4, 8].includes(t.m) && !(x === sx && y === sy);
+      if (f) { fields++; if (wet[y][x]) wetFields++; }
+    }));
+    return { wet, all: wetCount === tiles.length * tiles[0].length, fields, wetFields };
+  }
+
+  function newLevel() {
+    P = generate(level); moves = 0; won = false; cursor = { x: P.sx, y: P.sy };
+    layout(); refresh();
+    $('msg').textContent = '點格子把水道轉 90 度，讓泉水流到每一塊田';
+  }
+  function layout() {
+    const box = $('board').getBoundingClientRect();
+    const avail = Math.max(200, Math.min(box.width, box.height, 640));
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    cell = Math.floor(avail / (P ? P.cols : 5)); size = cell * (P ? P.cols : 5);
+    cv.width = size * dpr; cv.height = size * dpr; cv.style.width = size + 'px'; cv.style.height = size + 'px';
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  addEventListener('resize', () => { if (P) layout(); });
+
+  let state = null;
+  function refresh() {
+    state = solvedCount(P.tiles, P.sx, P.sy);
+    $('lvl').textContent = level; $('moves').textContent = moves;
+    $('fields').textContent = `${state.wetFields} / ${state.fields}`;
+    if (state.all && !won) {
+      won = true;
+      if (level > best) { best = level; try { localStorage.setItem('terraceWaterBest', String(best)); } catch (e) {} }
+      $('winNote').textContent = `第 ${level} 塊地，${P.cols}×${P.rows} 格，轉了 ${moves} 次，${state.fields} 塊田都有水了。`;
+      setTimeout(() => { $('win').hidden = false; $('nextBtn').focus(); }, reduce ? 100 : 700);
+    }
+  }
+  function turn(x, y) {
+    if (won || !P) return;
+    const t = P.tiles[y][x]; t.r = (t.r + 1) & 3; t.anim = 1; moves++;
+    cursor = { x, y }; refresh();
+  }
+
+  cv.addEventListener('click', e => {
+    const r = cv.getBoundingClientRect();
+    const x = Math.floor((e.clientX - r.left) / cell), y = Math.floor((e.clientY - r.top) / cell);
+    if (x >= 0 && y >= 0 && x < P.cols && y < P.rows) turn(x, y);
+  });
+  cv.addEventListener('keydown', e => {
+    if (!P) return;
+    const k = e.key;
+    if (k === 'ArrowLeft') cursor.x = Math.max(0, cursor.x - 1);
+    else if (k === 'ArrowRight') cursor.x = Math.min(P.cols - 1, cursor.x + 1);
+    else if (k === 'ArrowUp') cursor.y = Math.max(0, cursor.y - 1);
+    else if (k === 'ArrowDown') cursor.y = Math.min(P.rows - 1, cursor.y + 1);
+    else if (k === ' ' || k === 'Enter') turn(cursor.x, cursor.y);
+    else return;
+    e.preventDefault(); kbd = true;
+  });
+  let kbd = false;
+  cv.addEventListener('pointerdown', () => { kbd = false; });
+
+  $('startBtn').onclick = () => { $('intro').hidden = true; newLevel(); cv.focus({ preventScroll: true }); };
+  $('nextBtn').onclick = () => { $('win').hidden = true; level++; newLevel(); cv.focus({ preventScroll: true }); };
+  $('resetBtn').onclick = () => {
+    if (won) return;
+    for (const row of P.tiles) for (const t of row) t.r = Math.random() * 4 | 0;
+    moves = 0; refresh();
+  };
+  $('skipBtn').onclick = () => { if (won) return; newLevel(); };
+
+  // ---------- draw ----------
+  function drawTile(t, x, y, wet, dt, now) {
+    const px = x * cell, py = y * cell, c = cell / 2;
+    const isSrc = x === P.sx && y === P.sy;
+    const field = [1, 2, 4, 8].includes(t.m) && !isSrc;
+    // ground
+    ctx.fillStyle = (x + y) % 2 ? '#8a6a48' : '#846444';
+    ctx.fillRect(px, py, cell, cell);
+    ctx.fillStyle = 'rgba(0,0,0,.08)'; ctx.fillRect(px, py + cell - 3, cell, 3);
+    if (t.anim > 0) t.anim = Math.max(0, t.anim - dt * 8);
+    ctx.save(); ctx.translate(px + c, py + c);
+    ctx.rotate(t.r * Math.PI / 2 - (reduce ? 0 : t.anim * Math.PI / 2));
+    if (field) {
+      // paddy plot sits at center; channel stub leads to its single opening (base mask, rotated by canvas)
+      const pw = cell * 0.62;
+      ctx.fillStyle = wet ? '#6aa84f' : '#a4885e';
+      ctx.fillRect(-pw / 2, -pw / 2, pw, pw);
+      ctx.strokeStyle = wet ? '#3f7d33' : '#6b5034'; ctx.lineWidth = 2; ctx.strokeRect(-pw / 2, -pw / 2, pw, pw);
+      if (wet) {
+        ctx.fillStyle = 'rgba(63,143,196,.35)'; ctx.fillRect(-pw / 2 + 3, -pw / 2 + 3, pw - 6, pw - 6);
+        ctx.strokeStyle = '#2f6b25'; ctx.lineWidth = 1.5;
+        for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const sx = i * pw * 0.28, sy = j * pw * 0.28; ctx.beginPath(); ctx.moveTo(sx, sy + 5); ctx.lineTo(sx - 3, sy - 4); ctx.moveTo(sx, sy + 5); ctx.lineTo(sx + 3, sy - 4); ctx.stroke(); }
+      }
+    }
+    // channels drawn in base orientation (canvas rotation applies r)
+    const cw = Math.max(6, cell * 0.2);
+    for (const [b, dx, dy] of DIRS) {
+      if (!(t.m & b)) continue;
+      const from = field ? cell * 0.31 : 0;
+      ctx.fillStyle = '#5a412a';
+      if (dx) ctx.fillRect(dx > 0 ? from : -c, -cw / 2 - 2, c - from, cw + 4);
+      else ctx.fillRect(-cw / 2 - 2, dy > 0 ? from : -c, cw + 4, c - from);
+      ctx.fillStyle = wet ? '#3f8fc4' : '#6f5639';
+      if (dx) ctx.fillRect(dx > 0 ? from : -c, -cw / 2, c - from, cw);
+      else ctx.fillRect(-cw / 2, dy > 0 ? from : -c, cw, c - from);
+    }
+    if (!field) { ctx.fillStyle = wet ? '#3f8fc4' : '#6f5639'; ctx.fillRect(-cw / 2, -cw / 2, cw, cw); }
+    ctx.restore();
+    if (isSrc) {
+      ctx.fillStyle = '#d7e9f5'; ctx.beginPath(); ctx.arc(px + c, py + c, cell * 0.22, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#3f8fc4'; ctx.lineWidth = 3; ctx.stroke();
+      const rr = cell * 0.12 + (reduce ? 0 : Math.sin(now / 300) * 2);
+      ctx.strokeStyle = 'rgba(63,143,196,.6)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(px + c, py + c, rr, 0, Math.PI * 2); ctx.stroke();
+    }
+  }
+  let prev = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - prev) / 1000); prev = now;
+    if (P && state) {
+      ctx.clearRect(0, 0, size, size);
+      for (let y = 0; y < P.rows; y++) for (let x = 0; x < P.cols; x++) drawTile(P.tiles[y][x], x, y, state.wet[y][x], dt, now);
+      if (kbd && document.activeElement === cv) {
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3; ctx.strokeRect(cursor.x * cell + 2, cursor.y * cell + 2, cell - 4, cell - 4);
+      }
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  // draw a preview board behind the intro
+  newLevel();
+})();
+</script>
+</body>
+</html>

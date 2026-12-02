@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>巷弄迷你高爾夫</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&display=swap">
+<style>
+/* Layout: portrait course scaled to fit, HUD strip on top; scorecard overlay at the end. Single look: turf on a concrete alley. */
+:root {
+  --concrete: #cfcac0;
+  --turf: #3f8f4e;
+  --ink: #23251f;
+  --ink-dim: #61645a;
+  --flag: #d2402f;
+  --card: #fbfaf6;
+  --font: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+}
+html, body { height: 100%; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--concrete); color: var(--ink); font-family: var(--font); overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+.hud { position: fixed; top: 0; left: 0; right: 0; display: flex; gap: 18px; align-items: center; flex-wrap: wrap;
+  padding-top: calc(env(safe-area-inset-top, 0px) + 10px); padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  pointer-events: none; font-variant-numeric: tabular-nums; }
+.stat { display: flex; flex-direction: column; gap: 2px; }
+.stat .k { font-size: 11px; letter-spacing: .12em; color: var(--ink-dim); }
+.stat .v { font-size: 19px; font-weight: 900; }
+.overlay { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(35,37,31,.5); overflow-y: auto; padding-block: 24px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.card { width: min(420px, 100%); background: var(--card); border-radius: 6px; padding: 22px; display: flex; flex-direction: column; gap: 12px; border-left: 6px solid var(--turf); }
+.card h2 { margin: 0; font-size: 30px; font-weight: 900; letter-spacing: .06em; }
+.card p { margin: 0; line-height: 1.75; color: var(--ink-dim); font-size: 15px; }
+.card ul { margin: 0; padding-left: 1.2em; line-height: 1.8; font-size: 14px; }
+.tablewrap { overflow-x: auto; }
+table { border-collapse: collapse; font-variant-numeric: tabular-nums; width: 100%; font-size: 14px; }
+th, td { border: 1px solid #dcd8cc; padding: 6px 4px; text-align: center; }
+th { font-weight: 700; color: var(--ink-dim); font-size: 12px; }
+td.under { color: var(--turf); font-weight: 900; }
+td.over { color: var(--flag); font-weight: 700; }
+.go { align-self: flex-start; font: inherit; font-weight: 900; font-size: 17px; letter-spacing: .1em; cursor: pointer; background: var(--turf); color: #fff; border: 0; border-radius: 4px; padding: 11px 24px; }
+button:focus-visible { outline: 3px solid var(--flag); outline-offset: 2px; }
+.big { font-size: 34px; font-weight: 900; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<div class="hud" id="hud" hidden>
+  <div class="stat"><span class="k">洞</span><span class="v" id="hole">1 / 6</span></div>
+  <div class="stat"><span class="k">標準桿</span><span class="v" id="par">2</span></div>
+  <div class="stat"><span class="k">本洞桿數</span><span class="v" id="strokes">0</span></div>
+  <div class="stat"><span class="k">總桿</span><span class="v" id="total">0</span></div>
+</div>
+
+<div class="overlay" id="intro">
+  <div class="card">
+    <h2>巷弄迷你高爾夫</h2>
+    <p>六洞迷你高爾夫，擺在巷子裡的人工草皮上。用最少的桿數把球打進洞。</p>
+    <ul>
+      <li>在畫面任何地方按住，往球要去的<b>反方向</b>拖，放開就擊球</li>
+      <li>拖得越遠力道越大，箭頭顯示方向和力道</li>
+      <li>沙坑會讓球很快停下來；第 5 洞有來回移動的擋板</li>
+      <li>每洞最多 10 桿，打滿就換下一洞</li>
+    </ul>
+    <button class="go" id="startBtn" type="button">開球</button>
+    <p id="bestLine"></p>
+  </div>
+</div>
+
+<div class="overlay" id="over" hidden>
+  <div class="card">
+    <h2>記分卡</h2>
+    <div class="tablewrap"><table id="scoreTable"></table></div>
+    <div class="big" id="totalLine"></div>
+    <p id="fNote"></p>
+    <button class="go" id="againBtn" type="button">再打一輪</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  const $ = id => document.getElementById(id);
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const LW = 360, LH = 640, BALL_R = 7, CUP_R = 11, MAX_SPEED = 950;
+  let W, H, DPR, S = 1, OX = 0, OY = 0;
+  function resize() {
+    DPR = Math.min(devicePixelRatio || 1, 2); W = innerWidth; H = innerHeight;
+    cv.width = W * DPR | 0; cv.height = H * DPR | 0;
+    const top = 66;
+    S = Math.min((W - 24) / LW, (H - top - 16) / LH);
+    OX = (W - LW * S) / 2; OY = top + (H - top - 16 - LH * S) / 2;
+  }
+  addEventListener('resize', resize); resize();
+
+  // holes in logical units (360 x 640)
+  const HOLES = [
+    { par: 2, start: [180, 560], cup: [180, 110], walls: [[130, 320, 100, 16]], sand: [] },
+    { par: 3, start: [60, 570], cup: [60, 100], walls: [[0, 320, 260, 20]], sand: [] },
+    { par: 3, start: [300, 580], cup: [60, 90], walls: [[0, 200, 250, 18], [110, 400, 250, 18]], sand: [[0, 420, 110, 90]] },
+    { par: 2, start: [180, 580], cup: [180, 100], walls: [[90, 170, 40, 40], [230, 170, 40, 40]], sand: [[60, 260, 240, 130]] },
+    { par: 3, start: [180, 580], cup: [180, 90], walls: [[0, 330, 150, 18], [210, 330, 150, 18]], sand: [[0, 0, 70, 70], [290, 0, 70, 70]], mover: { y: 210, w: 70, h: 18, x0: 20, x1: 270, speed: 1.4 } },
+    { par: 4, start: [180, 600], cup: [300, 70], walls: [[60, 140, 300, 16], [0, 280, 300, 16], [60, 420, 300, 16]], sand: [[0, 160, 60, 60]] },
+  ];
+
+  let best = 0;
+  try { best = +localStorage.getItem('alleyGolfBest') || 0; } catch (e) {}
+  const showBest = () => { $('bestLine').textContent = best ? `最佳紀錄：總桿 ${best}` : ''; };
+  showBest();
+
+  let G;
+  function newGame() { return { running: false, hole: 0, cards: [], strokes: 0, ball: null, aim: null, sinking: 0, t: 0, msg: null, wait: 0 }; }
+  G = newGame();
+  function loadHole(i) {
+    G.hole = i; G.strokes = 0; G.sinking = 0; G.aim = null;
+    const h = HOLES[i];
+    G.ball = { x: h.start[0], y: h.start[1], vx: 0, vy: 0, inCup: false };
+    G.lastRest = { x: h.start[0], y: h.start[1] };
+    hud();
+  }
+  function start() {
+    G = newGame(); G.running = true; loadHole(0);
+    $('intro').hidden = true; $('over').hidden = true; $('hud').hidden = false;
+  }
+  $('startBtn').onclick = start; $('againBtn').onclick = start;
+
+  function hud() {
+    $('hole').textContent = `${G.hole + 1} / ${HOLES.length}`;
+    $('par').textContent = HOLES[G.hole].par;
+    $('strokes').textContent = G.strokes;
+    $('total').textContent = G.cards.reduce((s, c) => s + c, 0) + G.strokes;
+  }
+
+  function holeDone(gaveUp) {
+    G.cards.push(G.strokes);
+    const d = G.strokes - HOLES[G.hole].par;
+    G.msg = { text: gaveUp ? '打滿 10 桿' : G.strokes === 1 ? '一桿進洞' : d <= -2 ? '老鷹' : d === -1 ? '小鳥' : d === 0 ? '標準桿' : d === 1 ? '柏忌' : `+${d}`, life: 1.6 };
+    G.wait = 1.6;
+  }
+  function finish() {
+    G.running = false;
+    const total = G.cards.reduce((s, c) => s + c, 0), par = HOLES.reduce((s, h) => s + h.par, 0);
+    const isBest = !best || total < best;
+    if (isBest) { best = total; try { localStorage.setItem('alleyGolfBest', String(best)); } catch (e) {} }
+    let t = '<tr><th>洞</th>' + HOLES.map((_, i) => `<th>${i + 1}</th>`).join('') + '<th>合計</th></tr>';
+    t += '<tr><th>標準</th>' + HOLES.map(h => `<td>${h.par}</td>`).join('') + `<td>${par}</td></tr>`;
+    t += '<tr><th>桿數</th>' + G.cards.map((c, i) => `<td class="${c < HOLES[i].par ? 'under' : c > HOLES[i].par ? 'over' : ''}">${c}</td>`).join('') + `<td>${total}</td></tr>`;
+    $('scoreTable').innerHTML = t;
+    const diff = total - par;
+    $('totalLine').textContent = `總桿 ${total}（${diff === 0 ? '平標準桿' : diff > 0 ? '+' + diff : diff}）`;
+    $('fNote').textContent = isBest ? '新紀錄。' : `最佳紀錄：總桿 ${best}`;
+    $('hud').hidden = true; $('over').hidden = false; showBest(); $('againBtn').focus();
+  }
+
+  // ---------- input ----------
+  const toLogical = e => ({ x: (e.clientX - OX) / S, y: (e.clientY - OY) / S });
+  const atRest = () => G.running && G.ball && !G.ball.inCup && G.wait <= 0 && Math.hypot(G.ball.vx, G.ball.vy) === 0;
+  cv.addEventListener('pointerdown', e => {
+    if (!atRest()) return;
+    try { cv.setPointerCapture(e.pointerId); } catch (_) {}
+    const p = toLogical(e); G.aim = { sx: p.x, sy: p.y, x: p.x, y: p.y };
+  });
+  cv.addEventListener('pointermove', e => { if (G.aim) { const p = toLogical(e); G.aim.x = p.x; G.aim.y = p.y; } });
+  function release() {
+    if (!G.aim) return;
+    const a = G.aim; G.aim = null;
+    const dx = a.sx - a.x, dy = a.sy - a.y, len = Math.hypot(dx, dy);
+    const power = Math.min(1, len / 160);
+    if (power < 0.06) return;
+    G.ball.vx = dx / len * power * MAX_SPEED; G.ball.vy = dy / len * power * MAX_SPEED;
+    G.lastRest = { x: G.ball.x, y: G.ball.y };
+    G.strokes++; hud();
+  }
+  cv.addEventListener('pointerup', release); cv.addEventListener('pointercancel', () => { G.aim = null; });
+
+  // ---------- physics ----------
+  function rects() {
+    const h = HOLES[G.hole], r = h.walls.map(w => ({ x: w[0], y: w[1], w: w[2], h: w[3] }));
+    r.push({ x: -50, y: -50, w: LW + 100, h: 50 }, { x: -50, y: LH, w: LW + 100, h: 50 }, { x: -50, y: 0, w: 50, h: LH }, { x: LW, y: 0, w: 50, h: LH });
+    if (h.mover) r.push(moverRect(h.mover));
+    return r;
+  }
+  function moverRect(m) { const k = 0.5 + 0.5 * Math.sin(G.t * m.speed); return { x: m.x0 + (m.x1 - m.x0) * k, y: m.y, w: m.w, h: m.h, moving: true }; }
+  function inSand(x, y) { return HOLES[G.hole].sand.some(s => x > s[0] && x < s[0] + s[2] && y > s[1] && y < s[1] + s[3]); }
+
+  function step(dt) {
+    const b = G.ball, h = HOLES[G.hole];
+    if (b.inCup) return;
+    const sp = Math.hypot(b.vx, b.vy);
+    if (sp === 0) return;
+    const fr = inSand(b.x, b.y) ? 900 : 160;
+    const ns = Math.max(0, sp - fr * dt);
+    if (ns < 5) { b.vx = b.vy = 0; } else { b.vx *= ns / sp; b.vy *= ns / sp; }
+    b.x += b.vx * dt; b.y += b.vy * dt;
+    for (const r of rects()) {
+      const cx = Math.max(r.x, Math.min(b.x, r.x + r.w)), cy = Math.max(r.y, Math.min(b.y, r.y + r.h));
+      let dx = b.x - cx, dy = b.y - cy, d = Math.hypot(dx, dy);
+      if (d >= BALL_R) continue;
+      if (d === 0) { // center inside: push out along shortest axis
+        const opts = [[b.x - r.x, -1, 0], [r.x + r.w - b.x, 1, 0], [b.y - r.y, 0, -1], [r.y + r.h - b.y, 0, 1]].sort((p, q) => p[0] - q[0]);
+        dx = opts[0][1]; dy = opts[0][2]; d = 1;
+        b.x += dx * (opts[0][0] + BALL_R); b.y += dy * (opts[0][0] + BALL_R);
+      } else { b.x += dx / d * (BALL_R - d); b.y += dy / d * (BALL_R - d); }
+      const nx = dx / d, ny = dy / d, vn = b.vx * nx + b.vy * ny;
+      if (vn < 0) { b.vx -= 1.75 * vn * nx; b.vy -= 1.75 * vn * ny; }
+      if (r.moving && Math.hypot(b.vx, b.vy) < 60) { b.vx += nx * 120; b.vy += ny * 120; }
+    }
+    // cup
+    const dc = Math.hypot(b.x - h.cup[0], b.y - h.cup[1]);
+    const v = Math.hypot(b.vx, b.vy);
+    if (dc < CUP_R - 2 && v < 420) { b.inCup = true; b.vx = b.vy = 0; G.sinking = 1; holeDone(false); }
+    else if (dc < CUP_R + 4 && v > 0) { // lip pull
+      b.vx += (h.cup[0] - b.x) * 6 * dt * 10; b.vy += (h.cup[1] - b.y) * 6 * dt * 10;
+    }
+  }
+
+  function update(dt) {
+    G.t += dt;
+    if (!G.running) return;
+    if (G.wait > 0) {
+      G.wait -= dt;
+      if (G.wait <= 0) { if (G.hole + 1 < HOLES.length) loadHole(G.hole + 1); else finish(); }
+    }
+    const n = 6; for (let i = 0; i < n; i++) step(dt / n);
+    const b = G.ball;
+    if (!b.inCup && G.wait <= 0 && Math.hypot(b.vx, b.vy) === 0 && G.strokes >= 10) holeDone(true);
+    if (G.sinking > 0) G.sinking = Math.max(0, G.sinking - dt * 2);
+    if (G.msg) { G.msg.life -= dt; if (G.msg.life <= 0) G.msg = null; }
+  }
+
+  // ---------- draw ----------
+  function draw() {
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    ctx.fillStyle = '#cfcac0'; ctx.fillRect(0, 0, W, H);
+    // concrete cracks/speckle
+    ctx.fillStyle = 'rgba(35,37,31,.05)';
+    for (let i = 0; i < 80; i++) ctx.fillRect((i * 97) % W, (i * 211) % H, 2, 2);
+    ctx.setTransform(DPR * S, 0, 0, DPR * S, DPR * OX, DPR * OY);
+    // turf with stripes
+    ctx.fillStyle = 'rgba(0,0,0,.18)'; ctx.fillRect(6, 8, LW, LH);
+    ctx.fillStyle = '#3f8f4e'; ctx.fillRect(0, 0, LW, LH);
+    ctx.fillStyle = 'rgba(255,255,255,.05)';
+    for (let y = 0; y < LH; y += 64) ctx.fillRect(0, y, LW, 32);
+    // border
+    ctx.strokeStyle = '#7a5a36'; ctx.lineWidth = 8; ctx.strokeRect(-4, -4, LW + 8, LH + 8);
+    if (!G.ball) return;
+    const h = HOLES[G.hole];
+    // sand
+    ctx.fillStyle = '#e2c98a';
+    for (const s of h.sand) { ctx.beginPath(); ctx.roundRect ? ctx.roundRect(s[0], s[1], s[2], s[3], 14) : ctx.rect(s[0], s[1], s[2], s[3]); ctx.fill(); }
+    ctx.fillStyle = 'rgba(160,120,60,.25)';
+    for (const s of h.sand) for (let i = 0; i < 20; i++) ctx.fillRect(s[0] + ((i * 37) % s[2]), s[1] + ((i * 53) % s[3]), 2, 2);
+    // walls
+    const wallList = h.walls.map(w => ({ x: w[0], y: w[1], w: w[2], h: w[3] }));
+    if (h.mover) wallList.push(moverRect(h.mover));
+    for (const r of wallList) {
+      ctx.fillStyle = r.moving ? '#d2402f' : '#8b6a45'; ctx.fillRect(r.x, r.y, r.w, r.h);
+      ctx.fillStyle = 'rgba(255,255,255,.2)'; ctx.fillRect(r.x, r.y, r.w, 3);
+    }
+    // cup + flag
+    ctx.fillStyle = '#1b1d18'; ctx.beginPath(); ctx.arc(h.cup[0], h.cup[1], CUP_R, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#f4f1e8'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(h.cup[0], h.cup[1]); ctx.lineTo(h.cup[0], h.cup[1] - 44); ctx.stroke();
+    ctx.fillStyle = '#d2402f'; ctx.beginPath(); ctx.moveTo(h.cup[0], h.cup[1] - 44); ctx.lineTo(h.cup[0] + 22, h.cup[1] - 37); ctx.lineTo(h.cup[0], h.cup[1] - 30); ctx.fill();
+    // tee mark
+    ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 2; ctx.strokeRect(h.start[0] - 14, h.start[1] - 14, 28, 28);
+    // aim
+    const b = G.ball;
+    if (G.aim) {
+      const dx = G.aim.sx - G.aim.x, dy = G.aim.sy - G.aim.y, len = Math.hypot(dx, dy);
+      if (len > 4) {
+        const power = Math.min(1, len / 160), ux = dx / len, uy = dy / len, L = 30 + power * 110;
+        ctx.strokeStyle = `rgba(255,255,255,.5)`; ctx.setLineDash([4, 6]); ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(b.x + ux * L * 1.8, b.y + uy * L * 1.8); ctx.stroke(); ctx.setLineDash([]);
+        const col = power < 0.5 ? '#f4f1e8' : power < 0.85 ? '#f0bd4f' : '#d2402f';
+        ctx.strokeStyle = col; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(b.x + ux * L, b.y + uy * L); ctx.stroke();
+        ctx.fillStyle = col; ctx.beginPath();
+        ctx.moveTo(b.x + ux * (L + 10), b.y + uy * (L + 10)); ctx.lineTo(b.x + ux * L - uy * 7, b.y + uy * L + ux * 7); ctx.lineTo(b.x + ux * L + uy * 7, b.y + uy * L - ux * 7); ctx.fill();
+        ctx.fillStyle = '#ffffff'; ctx.font = '700 12px "Noto Sans TC", sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText(Math.round(power * 100) + '%', b.x, b.y + 24);
+      }
+    }
+    // ball
+    if (!b.inCup || G.sinking > 0) {
+      const r = b.inCup ? BALL_R * G.sinking : BALL_R;
+      ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.beginPath(); ctx.arc(b.x + 2, b.y + 3, r, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(b.x, b.y, r, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,.2)'; ctx.lineWidth = 1; ctx.stroke();
+    }
+    // idle hint
+    if (atRest() && G.strokes === 0 && !G.aim) {
+      ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.font = '700 13px "Noto Sans TC", sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('按住往後拖，放開擊球', LW / 2, LH - 20);
+    }
+    if (G.msg) {
+      ctx.globalAlpha = Math.min(1, G.msg.life * 2);
+      ctx.fillStyle = 'rgba(35,37,31,.75)'; ctx.fillRect(LW / 2 - 90, LH / 2 - 30, 180, 56);
+      ctx.fillStyle = '#ffffff'; ctx.font = '900 26px "Noto Sans TC", sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(G.msg.text, LW / 2, LH / 2 + 8); ctx.globalAlpha = 1;
+    }
+  }
+
+  let prev = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.033, (now - prev) / 1000); prev = now;
+    update(dt); draw();
+    requestAnimationFrame(frame);
+  }
+  loadHole(0);
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
