@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>圍籬圈地</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&family=Noto+Serif+TC:wght@900&display=swap">
+<style>
+/* Layout: square field board (SVG) under a score strip showing both players; difficulty + new game below. Single look: dry farmland at noon. */
+:root {
+  --soil: #e8dcc0;
+  --soil-dark: #d6c7a3;
+  --ink: #2c2a22;
+  --ink-dim: #6d6754;
+  --you: #2f6fb3;
+  --cpu: #c2462f;
+  --post: #5a4630;
+  --card: #fbf8ef;
+  --font: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  --display: "Noto Serif TC", "Songti TC", serif;
+}
+html, body { height: 100%; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--soil); color: var(--ink); font-family: var(--font); -webkit-tap-highlight-color: transparent; }
+.wrap { max-width: 640px; margin: 0 auto; padding-block: 14px 24px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; gap: 12px; }
+h1 { margin: 0; font-family: var(--display); font-size: 26px; letter-spacing: .12em; }
+.scores { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.side { background: var(--card); border-radius: 8px; padding: 10px 14px; display: flex; align-items: center; gap: 10px; border: 2px solid transparent; }
+.side.turn { border-color: currentColor; }
+.side.you { color: var(--you); }
+.side.cpu { color: var(--cpu); }
+.side .name { font-weight: 700; color: var(--ink); }
+.side .n { margin-left: auto; font-size: 28px; font-weight: 900; font-variant-numeric: tabular-nums; }
+.side .swatch { width: 16px; height: 16px; border-radius: 3px; background: currentColor; }
+.status { min-height: 1.5em; font-size: 15px; font-weight: 700; }
+.board { background: var(--soil-dark); border-radius: 10px; padding: 8px; }
+svg { display: block; width: 100%; height: auto; touch-action: manipulation; }
+.edge-hit { stroke: transparent; stroke-linecap: round; cursor: pointer; }
+.edge-hit:focus { outline: none; }
+.edge-hit:focus-visible + .edge-show:not(.you):not(.cpu), .edge-hit:hover + .edge-show:not(.you):not(.cpu) { stroke: rgba(44,42,34,.35); }
+.edge-show { stroke: rgba(44,42,34,.1); stroke-linecap: round; pointer-events: none; }
+.edge-show.you { stroke: var(--you); }
+.edge-show.cpu { stroke: var(--cpu); }
+.edge-show.last { stroke-dasharray: none; filter: drop-shadow(0 0 3px rgba(0,0,0,.35)); }
+.post { fill: var(--post); pointer-events: none; }
+.plot { pointer-events: none; }
+.controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.controls .label { font-size: 13px; color: var(--ink-dim); }
+.seg { display: inline-flex; border: 1px solid #c8b98f; border-radius: 6px; overflow: hidden; }
+.seg button { font: inherit; font-size: 14px; border: 0; background: var(--card); color: var(--ink); padding: 8px 12px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--card); font-weight: 700; }
+.btn { font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; border-radius: 6px; padding: 9px 16px; background: var(--ink); color: var(--card); border: 0; margin-left: auto; }
+button:focus-visible { outline: 3px solid var(--you); outline-offset: 2px; }
+.help { font-size: 13px; color: var(--ink-dim); line-height: 1.7; margin: 0; }
+.overlay { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(44,42,34,.45);
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.card { width: min(400px, 100%); background: var(--card); border-radius: 10px; padding: 22px; display: flex; flex-direction: column; gap: 12px; }
+.card h2 { margin: 0; font-family: var(--display); font-size: 32px; letter-spacing: .08em; }
+.card p { margin: 0; line-height: 1.75; color: var(--ink-dim); font-size: 15px; }
+.card .btn { margin-left: 0; align-self: flex-start; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>圍籬圈地</h1>
+  <div class="scores">
+    <div class="side you" id="sideYou"><span class="swatch"></span><span class="name">你</span><span class="n" id="nYou">0</span></div>
+    <div class="side cpu" id="sideCpu"><span class="swatch"></span><span class="name">鄰居（電腦）</span><span class="n" id="nCpu">0</span></div>
+  </div>
+  <div class="status" id="status" aria-live="polite">輪到你：點兩根木樁之間圍一段籬笆</div>
+  <div class="board"><svg id="svg" role="group" aria-label="田地，點木樁之間的空隙圍籬笆"></svg></div>
+  <div class="controls">
+    <span class="label">田地</span>
+    <div class="seg" id="sizeSeg"><button type="button" data-v="3">3×3</button><button type="button" data-v="4" aria-pressed="true">4×4</button><button type="button" data-v="5">5×5</button></div>
+    <span class="label">鄰居</span>
+    <div class="seg" id="aiSeg"><button type="button" data-v="0">隨和</button><button type="button" data-v="1" aria-pressed="true">精明</button></div>
+    <button class="btn" type="button" id="newBtn">重新開局</button>
+  </div>
+  <p class="help">規則：兩人輪流在相鄰兩根木樁之間圍一段籬笆。誰圍上一塊地的第四邊，那塊地就歸誰，而且可以再圍一段。全部圍完後，地多的人贏。鍵盤可用 Tab 選籬笆位置、Enter 圍上。</p>
+</div>
+
+<div class="overlay" id="over" hidden>
+  <div class="card">
+    <h2 id="overTitle">你贏了</h2>
+    <p id="overNote"></p>
+    <button class="btn" type="button" id="againBtn">再來一局</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = $('svg');
+  let R = 4, C = 4, aiLevel = 1;
+  let st;
+  const tally = { you: 0, cpu: 0, draw: 0 };
+  try { Object.assign(tally, JSON.parse(localStorage.getItem('fencePlotsTally')) || {}); } catch (e) {}
+
+  // edges: id like h-r-c (top of box r,c) or v-r-c (left of box r,c)
+  function allEdges() {
+    const e = [];
+    for (let r = 0; r <= R; r++) for (let c = 0; c < C; c++) e.push(`h-${r}-${c}`);
+    for (let r = 0; r < R; r++) for (let c = 0; c <= C; c++) e.push(`v-${r}-${c}`);
+    return e;
+  }
+  const boxEdges = (r, c) => [`h-${r}-${c}`, `h-${r + 1}-${c}`, `v-${r}-${c}`, `v-${r}-${c + 1}`];
+  function boxesOf(id) {
+    const [t, rs, cs] = id.split('-'), r = +rs, c = +cs, out = [];
+    if (t === 'h') { if (r > 0) out.push([r - 1, c]); if (r < R) out.push([r, c]); }
+    else { if (c > 0) out.push([r, c - 1]); if (c < C) out.push([r, c]); }
+    return out;
+  }
+  const sides = (taken, r, c) => boxEdges(r, c).filter(e => taken.has(e)).length;
+
+  function newGame() {
+    st = { taken: new Map(), owner: Array.from({ length: R }, () => Array(C).fill(null)), turn: 'you', score: { you: 0, cpu: 0 }, last: null, over: false, busy: false };
+    build(); render();
+    setStatus('輪到你：點兩根木樁之間圍一段籬笆');
+  }
+
+  // ---------- rendering ----------
+  let GAP, PAD;
+  function build() {
+    GAP = 100; PAD = 26;
+    const w = C * GAP + PAD * 2, h = R * GAP + PAD * 2;
+    svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    svg.innerHTML = '';
+    const plots = document.createElementNS(NS, 'g'); plots.id = 'plots'; svg.appendChild(plots);
+    for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) {
+      const rect = document.createElementNS(NS, 'rect');
+      rect.setAttribute('x', PAD + c * GAP + 6); rect.setAttribute('y', PAD + r * GAP + 6);
+      rect.setAttribute('width', GAP - 12); rect.setAttribute('height', GAP - 12); rect.setAttribute('rx', 6);
+      rect.setAttribute('class', 'plot'); rect.id = `box-${r}-${c}`; rect.setAttribute('fill', 'transparent');
+      plots.appendChild(rect);
+      const txt = document.createElementNS(NS, 'text');
+      txt.setAttribute('x', PAD + c * GAP + GAP / 2); txt.setAttribute('y', PAD + r * GAP + GAP / 2 + 10);
+      txt.setAttribute('text-anchor', 'middle'); txt.setAttribute('font-size', '28'); txt.setAttribute('font-weight', '900');
+      txt.setAttribute('font-family', 'Noto Sans TC, sans-serif'); txt.setAttribute('fill', '#fff'); txt.id = `lbl-${r}-${c}`; txt.setAttribute('class', 'plot');
+      plots.appendChild(txt);
+    }
+    for (const id of allEdges()) {
+      const [t, rs, cs] = id.split('-'), r = +rs, c = +cs;
+      const x1 = PAD + c * GAP, y1 = PAD + r * GAP, x2 = t === 'h' ? x1 + GAP : x1, y2 = t === 'h' ? y1 : y1 + GAP;
+      const hit = document.createElementNS(NS, 'line');
+      for (const [k, v] of [['x1', x1], ['y1', y1], ['x2', x2], ['y2', y2]]) hit.setAttribute(k, v);
+      hit.setAttribute('class', 'edge-hit'); hit.setAttribute('stroke-width', 34); hit.setAttribute('tabindex', '0');
+      hit.setAttribute('role', 'button'); hit.setAttribute('aria-label', `${t === 'h' ? '橫' : '直'}向籬笆，第 ${r + 1} 列第 ${c + 1} 段`);
+      hit.dataset.id = id;
+      const show = document.createElementNS(NS, 'line');
+      for (const [k, v] of [['x1', x1], ['y1', y1], ['x2', x2], ['y2', y2]]) show.setAttribute(k, v);
+      show.setAttribute('class', 'edge-show'); show.setAttribute('stroke-width', 9); show.id = 'e-' + id;
+      svg.appendChild(hit); svg.appendChild(show);
+      hit.addEventListener('click', () => humanMove(id));
+      hit.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); humanMove(id); } });
+    }
+    for (let r = 0; r <= R; r++) for (let c = 0; c <= C; c++) {
+      const p = document.createElementNS(NS, 'rect');
+      p.setAttribute('x', PAD + c * GAP - 8); p.setAttribute('y', PAD + r * GAP - 8); p.setAttribute('width', 16); p.setAttribute('height', 16); p.setAttribute('rx', 3);
+      p.setAttribute('class', 'post'); svg.appendChild(p);
+    }
+  }
+  function render() {
+    for (const id of allEdges()) {
+      const el = $('e-' + id), who = st.taken.get(id);
+      el.setAttribute('class', 'edge-show' + (who ? ' ' + who : '') + (id === st.last ? ' last' : ''));
+      const hit = el.previousSibling; if (who) { hit.removeAttribute('tabindex'); hit.style.cursor = 'default'; }
+    }
+    for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) {
+      const o = st.owner[r][c];
+      $(`box-${r}-${c}`).setAttribute('fill', o === 'you' ? 'rgba(47,111,179,.75)' : o === 'cpu' ? 'rgba(194,70,47,.75)' : 'transparent');
+      $(`lbl-${r}-${c}`).textContent = o === 'you' ? '你' : o === 'cpu' ? '鄰' : '';
+    }
+    $('nYou').textContent = st.score.you; $('nCpu').textContent = st.score.cpu;
+    $('sideYou').classList.toggle('turn', st.turn === 'you' && !st.over);
+    $('sideCpu').classList.toggle('turn', st.turn === 'cpu' && !st.over);
+  }
+  function setStatus(t) { $('status').textContent = t; }
+
+  // ---------- rules ----------
+  function apply(state, id, who) {
+    state.taken.set(id, who); state.last = id;
+    let got = 0;
+    for (const [r, c] of boxesOf(id)) if (sides(state.taken, r, c) === 4 && !state.owner[r][c]) { state.owner[r][c] = who; state.score[who]++; got++; }
+    return got;
+  }
+  function finished() { return st.taken.size === allEdges().length; }
+
+  function humanMove(id) {
+    if (st.over || st.busy || st.turn !== 'you' || st.taken.has(id)) return;
+    const got = apply(st, id, 'you');
+    render();
+    if (finished()) return end();
+    if (got) { setStatus(`你圍下了 ${got} 塊地，再圍一段`); return; }
+    st.turn = 'cpu'; render(); cpuTurn();
+  }
+
+  // ---------- AI ----------
+  function free(taken) { return allEdges().filter(e => !taken.has(e)); }
+  function completes(taken, id) { return boxesOf(id).some(([r, c]) => sides(taken, r, c) === 3); }
+  function givesThird(taken, id) { return boxesOf(id).some(([r, c]) => sides(taken, r, c) === 2); }
+  function gift(taken, id) { // boxes the opponent could grab greedily after we play id
+    const t = new Set(taken.keys ? taken.keys() : taken); t.add(id);
+    let count = 0, progress = true;
+    while (progress) {
+      progress = false;
+      for (const e of allEdges()) {
+        if (t.has(e)) continue;
+        const n = boxesOf(e).filter(([r, c]) => boxEdges(r, c).filter(x => t.has(x)).length === 3).length;
+        if (n) { t.add(e); count += n; progress = true; }
+      }
+    }
+    return count;
+  }
+  const pick = a => a[Math.random() * a.length | 0];
+  function chooseMove() {
+    const f = free(st.taken);
+    const take = f.filter(e => completes(st.taken, e));
+    if (aiLevel === 0) {
+      if (take.length && Math.random() < 0.7) return pick(take);
+      const safe = f.filter(e => !givesThird(st.taken, e));
+      return pick(safe.length && Math.random() < 0.6 ? safe : f);
+    }
+    if (take.length) return pick(take);
+    const safe = f.filter(e => !givesThird(st.taken, e));
+    if (safe.length) return pick(safe);
+    let bestE = null, bestN = Infinity;
+    for (const e of f) { const n = gift(st.taken, e); if (n < bestN) { bestN = n; bestE = e; } }
+    return bestE;
+  }
+  function cpuTurn() {
+    st.busy = true; setStatus('鄰居正在想⋯');
+    setTimeout(function step() {
+      if (st.over) return;
+      const id = chooseMove();
+      const got = apply(st, id, 'cpu');
+      render();
+      if (finished()) { st.busy = false; return end(); }
+      if (got) { setStatus(`鄰居圍下了 ${got} 塊地，再圍一段⋯`); setTimeout(step, 520); return; }
+      st.turn = 'you'; st.busy = false; render();
+      setStatus('輪到你：點兩根木樁之間圍一段籬笆');
+    }, 520);
+  }
+
+  function end() {
+    st.over = true; render();
+    const y = st.score.you, c = st.score.cpu;
+    const res = y > c ? 'you' : y < c ? 'cpu' : 'draw';
+    tally[res]++; try { localStorage.setItem('fencePlotsTally', JSON.stringify(tally)); } catch (e) {}
+    $('overTitle').textContent = res === 'you' ? '你贏了' : res === 'cpu' ? '鄰居贏了' : '平手';
+    $('overNote').textContent = `你 ${y} 塊，鄰居 ${c} 塊。累計戰績：你贏 ${tally.you} 局、鄰居贏 ${tally.cpu} 局、平手 ${tally.draw} 局。`;
+    setStatus(res === 'you' ? '你贏了' : res === 'cpu' ? '鄰居贏了' : '平手');
+    setTimeout(() => { $('over').hidden = false; $('againBtn').focus(); }, 600);
+  }
+
+  function seg(id, cb) {
+    $(id).querySelectorAll('button').forEach(b => b.onclick = () => {
+      $(id).querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+      cb(+b.dataset.v);
+    });
+  }
+  seg('sizeSeg', v => { R = C = v; newGame(); });
+  seg('aiSeg', v => { aiLevel = v; });
+  $('newBtn').onclick = newGame;
+  $('againBtn').onclick = () => { $('over').hidden = true; newGame(); };
+  newGame();
+})();
+</script>
+</body>
+</html>

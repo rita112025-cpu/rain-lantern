@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>菜市場找零</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap">
+<style>
+/* Layout: vegetable stall counter. Top: receipt (price, paid). Middle: change tray. Bottom: cash drawer of denominations. Single bright look. */
+:root {
+  --canvas: #f4efe2;
+  --board: #fffdf6;
+  --ink: #2b2a24;
+  --ink-dim: #6c695c;
+  --green: #2f7d3b;
+  --red: #c23b2a;
+  --coin: #c9a64a;
+  --coin-silver: #b9bcc0;
+  --bill-100: #c2463a;
+  --bill-500: #8c5a2b;
+  --bill-1000: #3c6fb0;
+  --line: #e1dac6;
+  --font: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+}
+html, body { height: 100%; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--canvas); color: var(--ink); font-family: var(--font); -webkit-tap-highlight-color: transparent; }
+.wrap { max-width: 760px; margin: 0 auto; padding-block: 14px 28px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; gap: 14px; }
+header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.logo { font-weight: 900; font-size: 22px; letter-spacing: .1em; }
+.logo span { color: var(--green); }
+.stats { display: flex; gap: 18px; margin-left: auto; font-variant-numeric: tabular-nums; }
+.stat { display: flex; flex-direction: column; }
+.stat .k { font-size: 11px; letter-spacing: .12em; color: var(--ink-dim); }
+.stat .v { font-size: 20px; font-weight: 900; }
+.timebar { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; }
+.timebar i { display: block; height: 100%; width: 100%; background: var(--green); transform-origin: left; }
+.timebar.low i { background: var(--red); }
+
+.receipt { background: var(--board); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; align-items: baseline; }
+.items { grid-column: 1 / -1; font-size: 14px; color: var(--ink-dim); line-height: 1.7; }
+.receipt .k { font-size: 15px; color: var(--ink-dim); }
+.receipt .amt { font-size: 28px; font-weight: 900; font-variant-numeric: tabular-nums; text-align: right; }
+.receipt .amt.pay { color: var(--green); }
+.paid-cash { grid-column: 1 / -1; display: flex; gap: 6px; flex-wrap: wrap; }
+
+.tray { background: #efe6cf; border: 2px dashed #d4c69d; border-radius: 10px; min-height: 96px; padding: 10px; display: flex; flex-wrap: wrap; gap: 6px; align-content: flex-start; position: relative; }
+.tray .empty { color: var(--ink-dim); font-size: 14px; margin: auto; }
+.trayline { display: flex; justify-content: space-between; font-size: 13px; color: var(--ink-dim); font-variant-numeric: tabular-nums; }
+
+.money { display: inline-grid; place-items: center; font-weight: 900; font-variant-numeric: tabular-nums; color: #fff; text-shadow: 0 1px 1px rgba(0,0,0,.35); flex: none; }
+.money.coin { width: 40px; height: 40px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #f3dc8e, var(--coin)); box-shadow: inset 0 0 0 2px rgba(0,0,0,.15); font-size: 13px; color: #4a3a10; text-shadow: none; }
+.money.coin.silver { background: radial-gradient(circle at 35% 30%, #eef0f2, var(--coin-silver)); color: #3b3f44; }
+.money.coin.small { width: 32px; height: 32px; font-size: 12px; }
+.money.bill { width: 64px; height: 36px; border-radius: 4px; font-size: 14px; box-shadow: inset 0 0 0 3px rgba(255,255,255,.25); }
+.money.b100 { background: var(--bill-100); }
+.money.b500 { background: var(--bill-500); }
+.money.b1000 { background: var(--bill-1000); }
+
+.drawer { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+@media (max-width: 520px) { .drawer { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.drawer button { font: inherit; cursor: pointer; background: var(--board); border: 1px solid var(--line); border-radius: 8px; padding: 10px 4px 6px; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.drawer button:active { transform: translateY(1px); }
+.drawer .key { font-size: 11px; color: var(--ink-dim); }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.btn { font: inherit; font-weight: 700; font-size: 15px; cursor: pointer; border-radius: 6px; padding: 10px 16px; background: var(--board); color: var(--ink); border: 1px solid var(--line); }
+.btn.main { background: var(--green); border-color: var(--green); color: #fff; font-weight: 900; letter-spacing: .1em; padding-inline: 26px; margin-left: auto; }
+button:focus-visible { outline: 3px solid var(--coin); outline-offset: 2px; }
+.feedback { min-height: 1.5em; font-weight: 700; font-size: 15px; }
+.feedback.good { color: var(--green); }
+.feedback.bad { color: var(--red); }
+
+.overlay { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(43,42,36,.5); overflow-y: auto; padding-block: 24px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.card { width: min(430px, 100%); background: var(--board); border-radius: 10px; padding: 22px; display: flex; flex-direction: column; gap: 12px; border-top: 6px solid var(--green); }
+.card h2 { margin: 0; font-size: 30px; font-weight: 900; letter-spacing: .08em; }
+.card p { margin: 0; line-height: 1.75; color: var(--ink-dim); font-size: 15px; }
+.card ul { margin: 0; padding-left: 1.2em; line-height: 1.8; font-size: 14px; }
+.result { display: flex; gap: 24px; font-variant-numeric: tabular-nums; flex-wrap: wrap; }
+.result .v { font-size: 28px; font-weight: 900; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <span class="logo">菜市場<span>找零</span></span>
+    <div class="stats">
+      <div class="stat"><span class="k">分數</span><span class="v" id="score">0</span></div>
+      <div class="stat"><span class="k">客人</span><span class="v" id="served">0</span></div>
+      <div class="stat"><span class="k">剩餘</span><span class="v" id="time">90</span></div>
+    </div>
+  </header>
+  <div class="timebar" id="timebar"><i id="timefill"></i></div>
+
+  <section class="receipt" aria-live="polite">
+    <div class="items" id="items">等待客人</div>
+    <span class="k">應收</span><span class="amt" id="total">－</span>
+    <span class="k">客人付</span><span class="amt pay" id="paid">－</span>
+    <div class="paid-cash" id="paidCash"></div>
+  </section>
+
+  <div class="trayline"><span>找給客人的錢</span><span id="trayCount">0 枚／張</span></div>
+  <div class="tray" id="tray"><span class="empty">從下面的錢櫃點錢放進來</span></div>
+
+  <div class="drawer" id="drawer"></div>
+  <div class="actions">
+    <button class="btn" id="undoBtn" type="button">拿回一個</button>
+    <button class="btn" id="clearBtn" type="button">全部拿回</button>
+    <button class="btn main" id="giveBtn" type="button">找錢</button>
+  </div>
+  <div class="feedback" id="feedback"></div>
+</div>
+
+<div class="overlay" id="intro">
+  <div class="card">
+    <h2>菜市場找零</h2>
+    <p>收攤前的 90 秒，客人一個接一個來。看清楚應收多少、客人付多少，從錢櫃拿出剛好的零錢找給他。</p>
+    <ul>
+      <li>點錢櫃裡的硬幣或鈔票放進找零盤；鍵盤可用數字鍵 1～7</li>
+      <li>找零盤不會幫你加總，要自己算</li>
+      <li>找得越快分數越高；用最少的枚數找零，另外加分</li>
+      <li>找錯會扣 8 秒，連續找對有加成</li>
+    </ul>
+    <button class="btn main" id="startBtn" type="button" style="margin-left:0;align-self:flex-start">開始擺攤</button>
+    <p id="bestLine"></p>
+  </div>
+</div>
+
+<div class="overlay" id="over" hidden>
+  <div class="card">
+    <h2>收攤了</h2>
+    <div class="result">
+      <div class="stat"><span class="k">分數</span><span class="v" id="fScore">0</span></div>
+      <div class="stat"><span class="k">找對</span><span class="v" id="fServed">0</span></div>
+      <div class="stat"><span class="k">最少枚數</span><span class="v" id="fPerfect">0</span></div>
+      <div class="stat"><span class="k">最佳</span><span class="v" id="fBest">0</span></div>
+    </div>
+    <p id="fNote"></p>
+    <button class="btn main" id="againBtn" type="button" style="margin-left:0;align-self:flex-start">明天再擺</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const DENOMS = [1, 5, 10, 50, 100, 500, 1000];
+  const ITEMS = [['高麗菜', 45], ['空心菜', 25], ['番茄', 60], ['地瓜', 38], ['青蔥', 20], ['蒜頭', 55], ['玉米', 30], ['香蕉', 42], ['芭樂', 65], ['雞蛋', 72], ['豆腐', 18], ['蘿蔔', 33], ['竹筍', 88], ['芒果', 120], ['香菇', 95], ['豬肉', 185], ['虱目魚', 160], ['鳳梨', 79]];
+
+  function moneyEl(v, small) {
+    const el = document.createElement('span');
+    if (v >= 100) el.className = `money bill b${v}`;
+    else el.className = `money coin${v === 50 || v === 1 ? '' : ' silver'}${small ? ' small' : ''}`;
+    el.textContent = v;
+    return el;
+  }
+  // build drawer
+  DENOMS.forEach((d, i) => {
+    const b = document.createElement('button'); b.type = 'button'; b.id = 'd' + d; b.setAttribute('aria-label', `放 ${d} 元`);
+    b.appendChild(moneyEl(d)); const k = document.createElement('span'); k.className = 'key'; k.textContent = `${d} 元・${i + 1}`; b.appendChild(k);
+    b.onclick = () => add(d);
+    $('drawer').appendChild(b);
+  });
+
+  let best = 0;
+  try { best = +localStorage.getItem('marketChangeBest') || 0; } catch (e) {}
+  const showBest = () => { $('bestLine').textContent = best ? `最佳紀錄：${best} 分` : ''; };
+  showBest();
+
+  const minPieces = n => { let c = 0; for (const d of [...DENOMS].reverse()) { c += Math.floor(n / d); n %= d; } return c; };
+
+  let G, timer = null;
+  function newGame() { return { running: false, time: 90, score: 0, served: 0, perfect: 0, combo: 0, n: 0, cust: null, tray: [], t0: 0 }; }
+  G = newGame();
+
+  function newCustomer() {
+    G.n++;
+    const k = Math.min(4, 1 + Math.floor(G.served / 4) + (Math.random() < 0.4 ? 1 : 0));
+    const picks = [];
+    for (let i = 0; i < k; i++) { const it = ITEMS[Math.random() * ITEMS.length | 0]; const q = 1 + (Math.random() < 0.3 ? 1 : 0); picks.push([it[0], it[1], q]); }
+    let total = picks.reduce((s, p) => s + p[1] * p[2], 0);
+    if (G.served >= 6 && Math.random() < 0.5) total += Math.floor(Math.random() * 9) + 1; // odd change at later stages
+    // payment
+    const options = [];
+    const up100 = Math.ceil((total + 1) / 100) * 100; options.push(up100);
+    if (total < 500) options.push(500);
+    if (total < 1000) options.push(1000);
+    let paid = options[Math.random() * options.length | 0];
+    if (G.served >= 8 && Math.random() < 0.35) { const extra = total % 10; if (extra) paid += extra; } // customer adds coins to round the change
+    if (paid <= total) paid = up100;
+    G.cust = { picks, total, paid, start: performance.now() };
+    G.tray = [];
+    $('items').textContent = picks.map(p => `${p[0]} ${p[1]} 元${p[2] > 1 ? ' ×' + p[2] : ''}`).join('、');
+    $('total').textContent = total + ' 元'; $('paid').textContent = paid + ' 元';
+    const pc = $('paidCash'); pc.innerHTML = '';
+    let r = paid; for (const d of [...DENOMS].reverse()) { while (r >= d) { pc.appendChild(moneyEl(d, true)); r -= d; } }
+    renderTray();
+  }
+  function renderTray() {
+    const t = $('tray'); t.innerHTML = '';
+    if (!G.tray.length) t.innerHTML = '<span class="empty">從下面的錢櫃點錢放進來</span>';
+    [...G.tray].sort((a, b) => b - a).forEach(v => t.appendChild(moneyEl(v)));
+    $('trayCount').textContent = `${G.tray.length} 枚／張`;
+  }
+  function add(d) { if (!G.running) return; if (G.tray.length >= 30) return; G.tray.push(d); renderTray(); }
+  function undo() { if (!G.running) return; G.tray.pop(); renderTray(); }
+  function clear() { if (!G.running) return; G.tray = []; renderTray(); }
+  function feedback(text, cls) { const f = $('feedback'); f.textContent = text; f.className = 'feedback ' + (cls || ''); }
+
+  function give() {
+    if (!G.running || !G.cust) return;
+    const need = G.cust.paid - G.cust.total, sum = G.tray.reduce((s, v) => s + v, 0);
+    if (sum === need) {
+      const secs = (performance.now() - G.cust.start) / 1000;
+      const mp = minPieces(need), isMin = G.tray.length === mp;
+      G.combo++; G.served++; if (isMin) G.perfect++;
+      const mult = 1 + Math.min(4, Math.floor(G.combo / 3)) * 0.25;
+      const gain = Math.round((100 + Math.max(0, 12 - secs) * 10 + (isMin ? 50 : 0)) * mult);
+      G.score += gain;
+      feedback(`找對了，找 ${need} 元 +${gain}` + (isMin ? '（最少枚數）' : `（最少可以用 ${mp} 枚）`), 'good');
+      newCustomer();
+    } else {
+      G.combo = 0; G.time = Math.max(0, G.time - 8);
+      feedback(`不對喔：應該找 ${need} 元，你放了 ${sum} 元。扣 8 秒`, 'bad');
+      G.tray = []; renderTray();
+    }
+    hud();
+  }
+  function hud() {
+    $('score').textContent = G.score; $('served').textContent = G.served; $('time').textContent = Math.ceil(G.time);
+    $('timefill').style.transform = `scaleX(${G.time / 90})`; $('timebar').classList.toggle('low', G.time < 15);
+  }
+  function start() {
+    G = newGame(); G.running = true;
+    $('intro').hidden = true; $('over').hidden = true; feedback('');
+    newCustomer(); hud();
+    clearInterval(timer);
+    let last = performance.now();
+    timer = setInterval(() => {
+      const now = performance.now(), dt = (now - last) / 1000; last = now;
+      if (document.hidden || !G.running) return;
+      G.time -= dt; if (G.time <= 0) { G.time = 0; end(); }
+      hud();
+    }, 100);
+    $('d1').focus({ preventScroll: true });
+  }
+  function end() {
+    G.running = false; clearInterval(timer);
+    const isBest = G.score > best;
+    if (isBest) { best = G.score; try { localStorage.setItem('marketChangeBest', String(best)); } catch (e) {} }
+    $('fScore').textContent = G.score; $('fServed').textContent = G.served; $('fPerfect').textContent = G.perfect; $('fBest').textContent = best;
+    $('fNote').textContent = `接了 ${G.n} 位客人，找對 ${G.served} 位。` + (isBest ? '新紀錄。' : '');
+    $('over').hidden = false; showBest(); $('againBtn').focus();
+  }
+
+  $('startBtn').onclick = start; $('againBtn').onclick = start;
+  $('undoBtn').onclick = undo; $('clearBtn').onclick = clear; $('giveBtn').onclick = give;
+  addEventListener('keydown', e => {
+    if (!G.running) return;
+    const i = '1234567'.indexOf(e.key);
+    if (i >= 0) { add(DENOMS[i]); e.preventDefault(); }
+    else if (e.key === 'Backspace') { undo(); e.preventDefault(); }
+    else if (e.key === 'Enter' && document.activeElement?.tagName !== 'BUTTON') { give(); e.preventDefault(); }
+    else if (e.key === 'Enter' && document.activeElement?.closest?.('#drawer')) { /* let button click */ }
+  });
+})();
+</script>
+</body>
+</html>
