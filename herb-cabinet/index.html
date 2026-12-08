@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>中藥櫃</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&family=Noto+Serif+TC:wght@600;900&display=swap">
+<style>
+/* Layout: wooden apothecary cabinet; a row of tall drawers (columns) that wraps on phones; header strip + controls below. Single look: dark wood + paper labels. */
+:root {
+  --wood: #4a2f1d;
+  --wood-light: #6b4429;
+  --wood-edge: #2f1d11;
+  --paper: #f3e9d2;
+  --ink: #2a1f17;
+  --ink-dim: #8c7660;
+  --brass: #c8a24a;
+  --font: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  --display: "Noto Serif TC", "Songti TC", serif;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--wood-edge); color: var(--paper); font-family: var(--font); -webkit-tap-highlight-color: transparent; }
+.wrap { max-width: 820px; margin: 0 auto; padding-block: 14px 28px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; gap: 14px; }
+header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+h1 { margin: 0; font-family: var(--display); font-weight: 900; font-size: 26px; letter-spacing: .14em; }
+.stats { display: flex; gap: 18px; margin-left: auto; font-variant-numeric: tabular-nums; }
+.stat { display: flex; flex-direction: column; }
+.stat .k { font-size: 11px; letter-spacing: .12em; color: var(--ink-dim); }
+.stat .v { font-size: 19px; font-weight: 900; }
+.msg { min-height: 1.5em; font-size: 14px; color: var(--paper); opacity: .85; }
+.cabinet { background: var(--wood); border-radius: 8px; padding: 14px; box-shadow: inset 0 0 0 4px var(--wood-light); display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
+.drawer { width: 64px; padding: 26px 6px 8px; background: var(--wood-edge); border-radius: 6px; display: flex; flex-direction: column-reverse; gap: 6px; cursor: pointer; position: relative; border: 2px solid transparent; transition: transform .12s; font: inherit; color: inherit; }
+.drawer::before { content: ""; position: absolute; top: 8px; left: 50%; width: 22px; height: 8px; margin-left: -11px; border-radius: 4px; background: var(--brass); }
+.drawer.sel { border-color: var(--brass); transform: translateY(-6px); }
+.drawer.done { box-shadow: 0 0 0 2px #7fb069; }
+.drawer:focus-visible { outline: 3px solid var(--brass); outline-offset: 3px; }
+.slot { height: 44px; border-radius: 6px; background: rgba(255,255,255,.04); }
+.herb { height: 44px; border-radius: 6px; display: grid; place-items: center; font-family: var(--display); font-weight: 900; font-size: 20px; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.5); box-shadow: inset 0 -4px 0 rgba(0,0,0,.2); }
+.drawer.sel .herb.top { outline: 2px solid #fff; outline-offset: -2px; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: 13px; color: var(--ink-dim); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 14px; height: 14px; border-radius: 3px; display: inline-block; }
+.controls { display: flex; gap: 8px; flex-wrap: wrap; }
+.btn { font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; border-radius: 6px; padding: 9px 16px; background: transparent; color: var(--paper); border: 1px solid var(--wood-light); }
+.btn.main { background: var(--brass); color: var(--ink); border-color: var(--brass); }
+button:focus-visible { outline: 3px solid var(--brass); outline-offset: 2px; }
+.overlay { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(20,12,7,.7); overflow-y: auto; padding-block: 24px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.card { width: min(420px, 100%); background: var(--paper); color: var(--ink); border-radius: 6px; padding: 22px; display: flex; flex-direction: column; gap: 12px; }
+.card h2 { margin: 0; font-family: var(--display); font-size: 34px; letter-spacing: .1em; }
+.card p { margin: 0; line-height: 1.75; color: #6a5845; font-size: 15px; }
+.card ul { margin: 0; padding-left: 1.2em; line-height: 1.8; font-size: 14px; }
+.card .btn.main { align-self: flex-start; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>中藥櫃</h1>
+    <div class="stats">
+      <div class="stat"><span class="k">第幾櫃</span><span class="v" id="lvl">1</span></div>
+      <div class="stat"><span class="k">藥材種類</span><span class="v" id="kinds">4</span></div>
+      <div class="stat"><span class="k">步數</span><span class="v" id="moves">0</span></div>
+    </div>
+  </header>
+  <div class="msg" id="msg" aria-live="polite">先點一個抽屜，再點要放進去的抽屜</div>
+  <div class="cabinet" id="cabinet"></div>
+  <div class="legend" id="legend"></div>
+  <div class="controls">
+    <button class="btn" id="undoBtn" type="button">上一步</button>
+    <button class="btn" id="resetBtn" type="button">重來這櫃</button>
+    <button class="btn" id="skipBtn" type="button">換一櫃</button>
+  </div>
+</div>
+
+<div class="overlay" id="intro">
+  <div class="card">
+    <h2>中藥櫃</h2>
+    <p>藥櫃被弄亂了，每個抽屜裡混著不同藥材。把它們搬來搬去，讓每個抽屜只裝同一種藥材。</p>
+    <ul>
+      <li>點一個抽屜拿起最上面的藥材，再點另一個抽屜放進去</li>
+      <li>只能放進空抽屜，或最上面是同一種藥材的抽屜</li>
+      <li>同種藥材疊在一起時，會一次搬過去（放得下多少就搬多少）</li>
+      <li>每個抽屜放 4 份；每櫃都一定排得好</li>
+      <li>鍵盤：Tab 選抽屜、Enter 或空白鍵點選，Z 上一步</li>
+    </ul>
+    <button class="btn main" id="startBtn" type="button">開櫃</button>
+    <p id="bestLine"></p>
+  </div>
+</div>
+
+<div class="overlay" id="win" hidden>
+  <div class="card">
+    <h2>排好了</h2>
+    <p id="winNote"></p>
+    <button class="btn main" id="nextBtn" type="button">下一櫃</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const CAP = 4;
+  const HERBS = [
+    { ch: '參', name: '人參', color: '#c9a16b' },
+    { ch: '歸', name: '當歸', color: '#8b5a3c' },
+    { ch: '耆', name: '黃耆', color: '#d6b13c' },
+    { ch: '棗', name: '紅棗', color: '#a8322c' },
+    { ch: '杞', name: '枸杞', color: '#e0583c' },
+    { ch: '草', name: '甘草', color: '#7a9a3c' },
+    { ch: '桂', name: '肉桂', color: '#6b3b25' },
+    { ch: '苓', name: '茯苓', color: '#9aa5ad' },
+  ];
+
+  let best = 0;
+  try { best = +localStorage.getItem('herbCabinetBest') || 0; } catch (e) {}
+  const showBest = () => { $('bestLine').textContent = best ? `最遠排到第 ${best} 櫃` : ''; };
+  showBest();
+
+  let level = 1, tubes = [], initial = [], history = [], sel = null, moves = 0, won = false, kinds = 4;
+
+  function kindsFor(l) { return Math.min(8, 3 + Math.ceil(l / 2)); }
+  const top = t => t[t.length - 1];
+  function isMixed(t) { return t.length > 0 && t.some(x => x !== t[0]); }
+
+  // scramble by legal reverse moves from the solved state, so every board is solvable
+  function generate(n) {
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const T = Array.from({ length: n }, (_, i) => Array(CAP).fill(i)).concat([[], []]);
+      let last = null;
+      for (let s = 0; s < n * 120; s++) {
+        const srcs = [];
+        T.forEach((t, y) => { if (!t.length) return; const p = top(t); const below = t[t.length - 2]; if (t.length === 1 || below === p) srcs.push(y); });
+        if (!srcs.length) break;
+        const y = srcs[Math.random() * srcs.length | 0];
+        const xs = T.map((t, x) => x).filter(x => x !== y && T[x].length < CAP && !(last && last[0] === x && last[1] === y));
+        if (!xs.length) continue;
+        const x = xs[Math.random() * xs.length | 0];
+        T[x].push(T[y].pop()); last = [y, x];
+      }
+      const mixed = T.filter(isMixed).length;
+      if (mixed >= Math.max(2, n - 1) && !solved(T) && solvable(T)) return T;
+    }
+    return null;
+  }
+  function solved(T) { return T.every(t => t.length === 0 || (t.length === CAP && t.every(x => x === t[0]))); }
+  // depth-first solver using the same grouped-move rule as the game; confirms each generated board
+  function solvable(T0, limit = 200000) {
+    const key = T => T.map(t => t.join('')).sort().join('|');
+    const seen = new Set([key(T0)]), stack = [T0.map(t => t.slice())];
+    let nodes = 0;
+    while (stack.length) {
+      const T = stack.pop();
+      if (solved(T)) return true;
+      if (++nodes > limit) return false;
+      for (let i = 0; i < T.length; i++) {
+        const a = T[i]; if (!a.length) continue;
+        if (a.length === CAP && a.every(x => x === a[0])) continue;
+        const p = top(a);
+        for (let j = 0; j < T.length; j++) {
+          if (i === j) continue;
+          const b = T[j];
+          if (b.length >= CAP || (b.length && top(b) !== p)) continue;
+          if (!b.length && a.every(x => x === p)) continue;
+          const N = T.map(t => t.slice()), A = N[i], B = N[j];
+          while (A.length && top(A) === p && B.length < CAP) B.push(A.pop());
+          const k = key(N); if (seen.has(k)) continue;
+          seen.add(k); stack.push(N);
+        }
+      }
+    }
+    return false;
+  }
+
+  function newLevel() {
+    kinds = kindsFor(level);
+    let T = null; while (!T) T = generate(kinds);
+    tubes = T; initial = T.map(t => t.slice()); history = []; sel = null; moves = 0; won = false;
+    $('msg').textContent = '先點一個抽屜，再點要放進去的抽屜';
+    render();
+  }
+  function render() {
+    const cab = $('cabinet'); cab.innerHTML = '';
+    tubes.forEach((t, i) => {
+      const d = document.createElement('button'); d.type = 'button'; d.className = 'drawer'; d.id = 'drawer-' + i;
+      if (sel === i) d.classList.add('sel');
+      if (t.length === CAP && t.every(x => x === t[0])) d.classList.add('done');
+      d.setAttribute('aria-label', `抽屜 ${i + 1}：` + (t.length ? t.map(x => HERBS[x].name).join('、') + '（由下到上）' : '空的'));
+      for (let k = 0; k < CAP; k++) {
+        if (k < t.length) {
+          const h = document.createElement('div'); h.className = 'herb' + (k === t.length - 1 ? ' top' : '');
+          h.style.background = HERBS[t[k]].color; h.textContent = HERBS[t[k]].ch; d.appendChild(h);
+        } else { const s = document.createElement('div'); s.className = 'slot'; d.appendChild(s); }
+      }
+      d.onclick = () => tap(i);
+      cab.appendChild(d);
+    });
+    $('lvl').textContent = level; $('kinds').textContent = kinds; $('moves').textContent = moves;
+    $('legend').innerHTML = HERBS.slice(0, kinds).map(h => `<span><i style="background:${h.color}"></i>${h.ch}＝${h.name}</span>`).join('');
+  }
+  function tap(i) {
+    if (won) return;
+    if (sel === null) {
+      if (!tubes[i].length) { $('msg').textContent = '這個抽屜是空的'; return; }
+      sel = i; $('msg').textContent = `拿起「${HERBS[top(tubes[i])].name}」，點要放進去的抽屜`; render(); $('drawer-' + i).focus();
+      return;
+    }
+    if (sel === i) { sel = null; $('msg').textContent = '放回去了'; render(); $('drawer-' + i).focus(); return; }
+    const from = tubes[sel], to = tubes[i], p = top(from);
+    if (to.length >= CAP) { $('msg').textContent = '那個抽屜滿了'; return; }
+    if (to.length && top(to) !== p) { $('msg').textContent = `只能放在「${HERBS[p].name}」上面或空抽屜`; return; }
+    let n = 0;
+    history.push(tubes.map(t => t.slice()));
+    while (from.length && top(from) === p && to.length < CAP) { to.push(from.pop()); n++; }
+    moves++; const s = sel; sel = null;
+    $('msg').textContent = `搬了 ${n} 份「${HERBS[p].name}」`;
+    render(); $('drawer-' + i).focus();
+    if (solved(tubes)) {
+      won = true;
+      if (level > best) { best = level; try { localStorage.setItem('herbCabinetBest', String(best)); } catch (e) {} }
+      $('winNote').textContent = `第 ${level} 櫃，${kinds} 種藥材，用了 ${moves} 步。`;
+      setTimeout(() => { $('win').hidden = false; $('nextBtn').focus(); }, 400);
+    }
+  }
+  function undo() { if (won || !history.length) return; tubes = history.pop(); moves = Math.max(0, moves - 1); sel = null; $('msg').textContent = '退回上一步'; render(); }
+
+  $('undoBtn').onclick = undo;
+  $('resetBtn').onclick = () => { if (won) return; tubes = initial.map(t => t.slice()); history = []; moves = 0; sel = null; $('msg').textContent = '重來這一櫃'; render(); };
+  $('skipBtn').onclick = () => { if (!won) newLevel(); };
+  $('startBtn').onclick = () => { $('intro').hidden = true; newLevel(); $('drawer-0').focus(); };
+  $('nextBtn').onclick = () => { $('win').hidden = true; level++; newLevel(); $('drawer-0').focus(); };
+  addEventListener('keydown', e => { if ((e.key === 'z' || e.key === 'Z') && $('intro').hidden) undo(); });
+  newLevel();
+})();
+</script>
+</body>
+</html>

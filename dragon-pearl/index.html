@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>舞龍搶珠</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&family=Noto+Serif+TC:wght@900&display=swap">
+<style>
+/* Layout: grid arena on canvas centered under a HUD strip; on-screen direction pad below on touch screens. Single look: festival plaza at night. */
+:root {
+  --night: #14121c;
+  --plaza: #221d2c;
+  --red: #d8352a;
+  --gold: #f2c14e;
+  --cream: #fbf1dc;
+  --dim: #a99d8a;
+  --font: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  --display: "Noto Serif TC", "Songti TC", serif;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--night); color: var(--cream); font-family: var(--font); overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+.app { height: 100%; display: flex; flex-direction: column; gap: 8px; box-sizing: border-box; padding-block: 10px 12px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.hud { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+.hud h1 { margin: 0; font-family: var(--display); font-size: 20px; letter-spacing: .12em; color: var(--gold); }
+.stat { display: flex; flex-direction: column; }
+.stat .k { font-size: 11px; letter-spacing: .12em; color: var(--dim); }
+.stat .v { font-size: 19px; font-weight: 900; }
+.pause { margin-left: auto; font: inherit; font-size: 13px; color: var(--cream); background: transparent; border: 1px solid #4a3f5a; border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+.arena { flex: 1; min-height: 0; display: grid; place-items: center; }
+canvas { display: block; border-radius: 6px; }
+.pad { display: none; grid-template-columns: repeat(3, 56px); grid-template-rows: repeat(2, 48px); gap: 6px; justify-content: center; }
+@media (pointer: coarse) { .pad { display: grid; } }
+.pad button { font: inherit; font-size: 20px; color: var(--cream); background: var(--plaza); border: 1px solid #4a3f5a; border-radius: 8px; cursor: pointer; }
+.pad .up { grid-column: 2; grid-row: 1; }
+.pad .left { grid-column: 1; grid-row: 2; }
+.pad .down { grid-column: 2; grid-row: 2; }
+.pad .right { grid-column: 3; grid-row: 2; }
+button:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+.overlay { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(20,18,28,.8); overflow-y: auto; padding-block: 24px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.card { width: min(420px, 100%); display: flex; flex-direction: column; gap: 12px; }
+.card h2 { margin: 0; font-family: var(--display); font-size: clamp(40px, 11vw, 60px); letter-spacing: .08em; color: var(--gold); line-height: 1.1; }
+.card p { margin: 0; line-height: 1.75; color: var(--dim); font-size: 15px; }
+.card ul { margin: 0; padding-left: 1.2em; line-height: 1.8; font-size: 14px; }
+.result { display: flex; gap: 26px; font-variant-numeric: tabular-nums; }
+.result .v { font-size: 30px; font-weight: 900; }
+.go { align-self: flex-start; font: inherit; font-weight: 900; font-size: 18px; letter-spacing: .15em; cursor: pointer; background: var(--red); color: var(--cream); border: 1px solid var(--gold); border-radius: 4px; padding: 11px 26px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="hud">
+    <h1>舞龍搶珠</h1>
+    <div class="stat"><span class="k">分數</span><span class="v" id="score">0</span></div>
+    <div class="stat"><span class="k">龍身</span><span class="v" id="len">3</span></div>
+    <button class="pause" id="pauseBtn" type="button">暫停</button>
+  </div>
+  <div class="arena" id="arena"><canvas id="cv"></canvas></div>
+  <div class="pad" id="pad">
+    <button class="up" type="button" data-d="0" aria-label="上">▲</button>
+    <button class="left" type="button" data-d="3" aria-label="左">◀</button>
+    <button class="down" type="button" data-d="2" aria-label="下">▼</button>
+    <button class="right" type="button" data-d="1" aria-label="右">▶</button>
+  </div>
+</div>
+
+<div class="overlay" id="intro">
+  <div class="card">
+    <h2>舞龍搶珠</h2>
+    <p>廟埕上的舞龍追著龍珠跑。每吃一顆珠，龍身就長一節。</p>
+    <ul>
+      <li>方向鍵或 WASD 轉向；手機可以在畫面上滑動，或用下方按鈕</li>
+      <li>撞到場邊或自己的身體就結束</li>
+      <li>金珠只出現幾秒，吃到加 50 分、長三節</li>
+      <li>吃到 5 顆珠以後會出現鞭炮，倒數結束會沿十字方向炸開；炸到龍頭就結束，炸到龍身會斷掉一截</li>
+    </ul>
+    <button class="go" id="startBtn" type="button">起舞</button>
+    <p id="bestLine"></p>
+  </div>
+</div>
+
+<div class="overlay" id="over" hidden>
+  <div class="card">
+    <h2 id="overTitle">收陣</h2>
+    <div class="result">
+      <div class="stat"><span class="k">分數</span><span class="v" id="fScore">0</span></div>
+      <div class="stat"><span class="k">最長</span><span class="v" id="fLen">0</span></div>
+      <div class="stat"><span class="k">最佳</span><span class="v" id="fBest">0</span></div>
+    </div>
+    <p id="fNote"></p>
+    <button class="go" id="againBtn" type="button">再舞一次</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  const $ = id => document.getElementById(id);
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+  let COLS = 20, ROWS = 20, CELL = 24;
+
+  let best = 0;
+  try { best = +localStorage.getItem('dragonPearlBest') || 0; } catch (e) {}
+  const showBest = () => { $('bestLine').textContent = best ? `最佳紀錄：${best} 分` : ''; };
+  showBest();
+
+  function layout() {
+    const box = $('arena').getBoundingClientRect();
+    const target = 24;
+    COLS = Math.max(12, Math.min(26, Math.floor(box.width / target)));
+    ROWS = Math.max(12, Math.min(26, Math.floor(box.height / target)));
+    CELL = Math.floor(Math.min(box.width / COLS, box.height / ROWS));
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    cv.width = COLS * CELL * dpr; cv.height = ROWS * CELL * dpr;
+    cv.style.width = COLS * CELL + 'px'; cv.style.height = ROWS * CELL + 'px';
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  let G;
+  function newGame() {
+    const sx = Math.floor(COLS / 2), sy = Math.floor(ROWS / 2);
+    return { running: false, paused: false, over: false, body: [[sx, sy], [sx - 1, sy], [sx - 2, sy]], dir: 1, queue: [], grow: 0,
+      pearl: null, gold: null, crackers: [], blasts: [], eaten: 0, score: 0, maxLen: 3, acc: 0, t: 0, nextCracker: 6 };
+  }
+  const occupied = (x, y) => G.body.some(s => s[0] === x && s[1] === y);
+  function freeCell(avoidHead) {
+    for (let i = 0; i < 500; i++) {
+      const x = Math.random() * COLS | 0, y = Math.random() * ROWS | 0;
+      if (occupied(x, y)) continue;
+      if (G.pearl && G.pearl[0] === x && G.pearl[1] === y) continue;
+      if (G.gold && G.gold.x === x && G.gold.y === y) continue;
+      if (G.crackers.some(c => c.x === x && c.y === y)) continue;
+      if (avoidHead && Math.abs(x - G.body[0][0]) + Math.abs(y - G.body[0][1]) < 5) continue;
+      return [x, y];
+    }
+    return null;
+  }
+  function start() {
+    layout(); G = newGame(); G.running = true; G.pearl = freeCell();
+    $('intro').hidden = true; $('over').hidden = true; $('pauseBtn').textContent = '暫停'; hud();
+  }
+  function end(reason) {
+    G.running = false; G.over = true;
+    const isBest = G.score > best;
+    if (isBest) { best = G.score; try { localStorage.setItem('dragonPearlBest', String(best)); } catch (e) {} }
+    $('overTitle').textContent = reason === 'blast' ? '被鞭炮炸到了' : reason === 'self' ? '咬到自己了' : '撞到場邊了';
+    $('fScore').textContent = G.score; $('fLen').textContent = G.maxLen; $('fBest').textContent = best;
+    $('fNote').textContent = `吃了 ${G.eaten} 顆珠。` + (isBest ? ' 新紀錄。' : '');
+    setTimeout(() => { $('over').hidden = false; showBest(); $('againBtn').focus(); }, 500);
+  }
+  function hud() { $('score').textContent = G.score; $('len').textContent = G.body.length; }
+
+  function turn(d) {
+    if (!G || !G.running || G.paused) return;
+    const last = G.queue.length ? G.queue[G.queue.length - 1] : G.dir;
+    if (d === last || (d + 2) % 4 === last) return;
+    if (G.queue.length < 2) G.queue.push(d);
+  }
+  function togglePause() { if (!G || !G.running) return; G.paused = !G.paused; $('pauseBtn').textContent = G.paused ? '繼續' : '暫停'; }
+  $('pauseBtn').onclick = togglePause;
+  document.addEventListener('visibilitychange', () => { if (document.hidden && G && G.running && !G.paused) togglePause(); });
+  addEventListener('keydown', e => {
+    const k = e.key.toLowerCase();
+    const map = { arrowup: 0, w: 0, arrowright: 1, d: 1, arrowdown: 2, s: 2, arrowleft: 3, a: 3 };
+    if (k in map) { e.preventDefault(); turn(map[k]); }
+    if (k === 'p' || k === 'escape') togglePause();
+  });
+  document.querySelectorAll('#pad button').forEach(b => b.addEventListener('pointerdown', e => { e.preventDefault(); turn(+b.dataset.d); }));
+  let sw = null;
+  $('arena').addEventListener('pointerdown', e => { sw = { x: e.clientX, y: e.clientY }; });
+  $('arena').addEventListener('pointermove', e => {
+    if (!sw) return;
+    const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 24) return;
+    turn(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : (dy > 0 ? 2 : 0));
+    sw = { x: e.clientX, y: e.clientY };
+  });
+  addEventListener('pointerup', () => { sw = null; });
+  $('startBtn').onclick = start; $('againBtn').onclick = start;
+
+  function tickInterval() { return Math.max(0.065, 0.15 - G.eaten * 0.003); }
+
+  function step() {
+    if (G.queue.length) G.dir = G.queue.shift();
+    const [dx, dy] = DIRS[G.dir], h = G.body[0], nx = h[0] + dx, ny = h[1] + dy;
+    if (nx < 0 || ny < 0 || nx >= COLS || ny >= ROWS) return end('wall');
+    const tailMoves = G.grow === 0;
+    const hitSelf = G.body.some((s, i) => s[0] === nx && s[1] === ny && !(tailMoves && i === G.body.length - 1));
+    if (hitSelf) return end('self');
+    G.body.unshift([nx, ny]);
+    if (G.grow > 0) G.grow--; else G.body.pop();
+    if (G.pearl && nx === G.pearl[0] && ny === G.pearl[1]) {
+      G.eaten++; G.score += 10; G.grow += 1; G.pearl = freeCell();
+      if (!G.gold && G.eaten % 4 === 0) { const c = freeCell(); if (c) G.gold = { x: c[0], y: c[1], life: 5 }; }
+    }
+    if (G.gold && nx === G.gold.x && ny === G.gold.y) { G.score += 50; G.grow += 3; G.gold = null; }
+    G.maxLen = Math.max(G.maxLen, G.body.length + G.grow);
+    hud();
+  }
+  function explode(c) {
+    const R = 3, cells = [[c.x, c.y]];
+    for (const [dx, dy] of DIRS) for (let k = 1; k <= R; k++) cells.push([c.x + dx * k, c.y + dy * k]);
+    G.blasts.push({ cells, life: 0.5 });
+    const hit = cells.filter(([x, y]) => x >= 0 && y >= 0 && x < COLS && y < ROWS);
+    const idx = G.body.findIndex(s => hit.some(([x, y]) => s[0] === x && s[1] === y));
+    if (idx === 0) return end('blast');
+    if (idx > 0) { G.body.length = Math.max(2, idx); G.grow = 0; hud(); }
+  }
+  function update(dt) {
+    G.t += dt; G.acc += dt;
+    while (G.running && G.acc >= tickInterval()) { G.acc -= tickInterval(); step(); }
+    if (!G.running) return;
+    if (G.gold) { G.gold.life -= dt; if (G.gold.life <= 0) G.gold = null; }
+    if (G.eaten >= 5) {
+      G.nextCracker -= dt;
+      if (G.nextCracker <= 0) {
+        const c = freeCell(true); if (c) G.crackers.push({ x: c[0], y: c[1], fuse: 3 });
+        G.nextCracker = Math.max(2.5, 7 - G.eaten * 0.1);
+      }
+    }
+    for (let i = G.crackers.length - 1; i >= 0; i--) {
+      const c = G.crackers[i]; c.fuse -= dt;
+      if (c.fuse <= 0) { G.crackers.splice(i, 1); explode(c); if (!G.running) return; }
+    }
+    for (let i = G.blasts.length - 1; i >= 0; i--) { G.blasts[i].life -= dt; if (G.blasts[i].life <= 0) G.blasts.splice(i, 1); }
+  }
+
+  function draw(now) {
+    const w = COLS * CELL, h = ROWS * CELL;
+    ctx.fillStyle = '#221d2c'; ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = 'rgba(255,255,255,.025)';
+    for (let y = 0; y < ROWS; y++) for (let x = (y % 2); x < COLS; x += 2) ctx.fillRect(x * CELL, y * CELL, CELL, CELL);
+    ctx.strokeStyle = '#4a3f5a'; ctx.lineWidth = 2; ctx.strokeRect(1, 1, w - 2, h - 2);
+    if (!G) return;
+    const cx = (x) => x * CELL + CELL / 2;
+    // crackers: blast preview + body
+    for (const c of G.crackers) {
+      const warn = c.fuse < 1.2 ? 0.28 : 0.12;
+      ctx.fillStyle = `rgba(216,53,42,${warn * (reduce ? 1 : (0.7 + 0.3 * Math.sin(now / 80)))})`;
+      for (const [dx, dy] of DIRS) for (let k = 1; k <= 3; k++) ctx.fillRect((c.x + dx * k) * CELL, (c.y + dy * k) * CELL, CELL, CELL);
+      ctx.fillStyle = '#d8352a'; ctx.fillRect(c.x * CELL + CELL * 0.3, c.y * CELL + CELL * 0.15, CELL * 0.4, CELL * 0.7);
+      ctx.fillStyle = '#f2c14e'; ctx.fillRect(c.x * CELL + CELL * 0.3, c.y * CELL + CELL * 0.42, CELL * 0.4, CELL * 0.12);
+      ctx.fillStyle = '#fbf1dc'; ctx.font = `900 ${CELL * 0.5}px "Noto Sans TC", sans-serif`; ctx.textAlign = 'center';
+      ctx.fillText(Math.ceil(c.fuse), cx(c.x), c.y * CELL - 2 > 10 ? c.y * CELL - 2 : (c.y + 1) * CELL + CELL * 0.5);
+    }
+    for (const b of G.blasts) {
+      ctx.fillStyle = `rgba(242,193,78,${b.life * 1.6})`;
+      for (const [x, y] of b.cells) ctx.fillRect(x * CELL, y * CELL, CELL, CELL);
+    }
+    // pearls
+    if (G.pearl) {
+      const [x, y] = G.pearl, r = CELL * 0.32 * (reduce ? 1 : 1 + Math.sin(now / 200) * 0.08);
+      const g = ctx.createRadialGradient(cx(x) - r * 0.3, cx(y) - r * 0.3, 1, cx(x), cx(y), r);
+      g.addColorStop(0, '#ffffff'); g.addColorStop(1, '#e8a0a8');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx(x), cx(y), r, 0, Math.PI * 2); ctx.fill();
+    }
+    if (G.gold) {
+      const r = CELL * 0.4;
+      ctx.globalAlpha = G.gold.life < 1.5 && !reduce ? 0.5 + 0.5 * Math.sin(now / 60) : 1;
+      const g = ctx.createRadialGradient(cx(G.gold.x) - r * 0.3, cx(G.gold.y) - r * 0.3, 1, cx(G.gold.x), cx(G.gold.y), r);
+      g.addColorStop(0, '#fff6d0'); g.addColorStop(1, '#f2c14e');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx(G.gold.x), cx(G.gold.y), r, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    // dragon body (tail to head)
+    for (let i = G.body.length - 1; i >= 1; i--) {
+      const [x, y] = G.body[i], pad = CELL * 0.1;
+      ctx.fillStyle = i % 2 ? '#d8352a' : '#f2c14e';
+      ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x * CELL + pad, y * CELL + pad, CELL - pad * 2, CELL - pad * 2, CELL * 0.25) : ctx.rect(x * CELL + pad, y * CELL + pad, CELL - pad * 2, CELL - pad * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(0,0,0,.18)'; ctx.fillRect(x * CELL + CELL * 0.45, y * CELL + pad, CELL * 0.1, CELL - pad * 2);
+    }
+    // head
+    const [hx, hy] = G.body[0], [dx, dy] = DIRS[G.dir];
+    ctx.save(); ctx.translate(cx(hx), cx(hy)); ctx.rotate(Math.atan2(dy, dx));
+    ctx.fillStyle = '#d8352a'; ctx.beginPath(); ctx.ellipse(0, 0, CELL * 0.55, CELL * 0.45, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#f2c14e'; ctx.beginPath(); ctx.moveTo(-CELL * 0.3, -CELL * 0.4); ctx.lineTo(-CELL * 0.6, -CELL * 0.62); ctx.lineTo(-CELL * 0.1, -CELL * 0.42); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(-CELL * 0.3, CELL * 0.4); ctx.lineTo(-CELL * 0.6, CELL * 0.62); ctx.lineTo(-CELL * 0.1, CELL * 0.42); ctx.fill();
+    ctx.fillStyle = '#fbf1dc'; ctx.beginPath(); ctx.arc(CELL * 0.15, -CELL * 0.18, CELL * 0.1, 0, Math.PI * 2); ctx.arc(CELL * 0.15, CELL * 0.18, CELL * 0.1, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#14121c'; ctx.beginPath(); ctx.arc(CELL * 0.18, -CELL * 0.18, CELL * 0.05, 0, Math.PI * 2); ctx.arc(CELL * 0.18, CELL * 0.18, CELL * 0.05, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    if (G.paused) {
+      ctx.fillStyle = 'rgba(20,18,28,.65)'; ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#fbf1dc'; ctx.font = '900 28px "Noto Serif TC", serif'; ctx.textAlign = 'center'; ctx.fillText('暫停中', w / 2, h / 2);
+    }
+  }
+
+  let prev = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - prev) / 1000); prev = now;
+    if (G && G.running && !G.paused) update(dt);
+    draw(now);
+    requestAnimationFrame(frame);
+  }
+  addEventListener('resize', () => { if (!G || !G.running) { layout(); if (G) G = newGame(); } });
+  layout(); G = newGame(); G.pearl = freeCell();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
