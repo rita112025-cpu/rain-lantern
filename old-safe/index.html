@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>老街保險箱</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&family=Noto+Serif+TC:wght@900&family=JetBrains+Mono:wght@700&display=swap">
+<style>
+/* Layout: safe door panel (guess display + keypad) beside a ledger of past guesses; stacks on phones. Single look: green-painted iron safe with brass. */
+:root {
+  --iron: #24392f;
+  --iron-dark: #172720;
+  --brass: #d4b25a;
+  --brass-dim: #9c8545;
+  --paper: #f2ead6;
+  --ink: #2a261c;
+  --hit: #d4b25a;
+  --near: #7fb3a0;
+  --bad: #c95a45;
+  --font: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  --display: "Noto Serif TC", "Songti TC", serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--iron-dark); color: var(--paper); font-family: var(--font); -webkit-tap-highlight-color: transparent; }
+.wrap { max-width: 860px; margin: 0 auto; padding-block: 14px 28px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; gap: 14px; }
+header { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+h1 { margin: 0; font-family: var(--display); font-size: 26px; letter-spacing: .12em; color: var(--brass); }
+.seg { margin-left: auto; display: inline-flex; border: 1px solid var(--brass-dim); border-radius: 6px; overflow: hidden; }
+.seg button { font: inherit; font-size: 14px; border: 0; background: transparent; color: var(--paper); padding: 7px 12px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--brass); color: var(--ink); font-weight: 700; }
+.main { display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 700px) { .main { grid-template-columns: minmax(0, 1fr); } }
+.door { background: var(--iron); border-radius: 12px; padding: 18px; display: flex; flex-direction: column; gap: 14px; box-shadow: inset 0 0 0 3px #355146, inset 0 0 0 7px var(--iron-dark); }
+.dial { display: flex; gap: 8px; justify-content: center; }
+.dial span { width: 52px; height: 64px; display: grid; place-items: center; background: var(--iron-dark); border: 2px solid var(--brass-dim); border-radius: 6px; font-family: var(--mono); font-size: 34px; color: var(--brass); }
+.dial span.cur { border-color: var(--brass); box-shadow: 0 0 0 2px rgba(212,178,90,.3); }
+.left { text-align: center; font-size: 14px; color: var(--paper); opacity: .85; font-variant-numeric: tabular-nums; }
+.keys { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.keys button { font-family: var(--mono); font-size: 22px; padding: 10px 0; border-radius: 8px; cursor: pointer; border: 1px solid #3c5a4d; background: var(--iron-dark); color: var(--paper); position: relative; }
+.keys button.used { opacity: .35; }
+.keys button.mark-yes { border-color: var(--near); box-shadow: inset 0 -4px 0 var(--near); }
+.keys button.mark-no { color: #6f7f78; text-decoration: line-through; }
+.row2 { display: grid; grid-template-columns: 1fr 1.4fr; gap: 6px; }
+.btn { font: inherit; font-size: 15px; font-weight: 700; padding: 11px 0; border-radius: 8px; cursor: pointer; border: 1px solid var(--brass-dim); background: transparent; color: var(--paper); }
+.btn.open { background: var(--brass); color: var(--ink); border-color: var(--brass); font-weight: 900; letter-spacing: .1em; }
+.btn:disabled { opacity: .4; cursor: default; }
+.notes { display: flex; flex-direction: column; gap: 6px; }
+.notes .label { font-size: 12px; letter-spacing: .12em; color: #a9b8b0; }
+.notes .hint { font-size: 12px; color: #a9b8b0; }
+.msg { min-height: 1.5em; text-align: center; font-size: 14px; font-weight: 700; color: var(--brass); }
+button:focus-visible { outline: 3px solid var(--brass); outline-offset: 2px; }
+.ledger { background: var(--paper); color: var(--ink); border-radius: 6px; padding: 14px 16px; min-width: 0; }
+.ledger h2 { margin: 0 0 8px; font-size: 14px; letter-spacing: .2em; color: #6f6550; }
+.ledger ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.ledger li { display: grid; grid-template-columns: 2em auto 1fr auto; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px dashed #d8ccb0; font-variant-numeric: tabular-nums; }
+.ledger .no { color: #8c8068; font-size: 13px; }
+.ledger .g { font-family: var(--mono); font-size: 22px; letter-spacing: .15em; }
+.pegs { display: flex; gap: 4px; flex-wrap: wrap; }
+.pegs i { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
+.pegs i.a { background: #b88a1e; }
+.pegs i.b { background: #4f8f7a; }
+.pegs i.x { background: transparent; box-shadow: inset 0 0 0 1.5px #c6b897; }
+.ab { font-weight: 900; font-size: 18px; }
+.ledger .empty { color: #8c8068; font-size: 14px; line-height: 1.7; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: #6f6550; margin-top: 10px; }
+.legend span { display: inline-flex; gap: 5px; align-items: center; }
+.overlay { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(10,18,14,.72); overflow-y: auto; padding-block: 24px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.card { width: min(430px, 100%); background: var(--paper); color: var(--ink); border-radius: 8px; padding: 22px; display: flex; flex-direction: column; gap: 12px; }
+.card h2 { margin: 0; font-family: var(--display); font-size: 32px; letter-spacing: .08em; }
+.card p { margin: 0; line-height: 1.75; color: #5d5440; font-size: 15px; }
+.card ul { margin: 0; padding-left: 1.2em; line-height: 1.8; font-size: 14px; }
+.card .btn.open { align-self: flex-start; padding-inline: 26px; }
+.answer { font-family: var(--mono); font-size: 34px; letter-spacing: .2em; color: #8a6a12; }
+.dist { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 8px; font-size: 13px; align-items: center; font-variant-numeric: tabular-nums; }
+.dist i { display: block; height: 12px; background: #b88a1e; border-radius: 2px; min-width: 2px; }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header>
+    <h1>老街保險箱</h1>
+    <div class="seg" id="lenSeg" aria-label="密碼位數">
+      <button type="button" data-v="3">3 位</button><button type="button" data-v="4" aria-pressed="true">4 位</button><button type="button" data-v="5">5 位</button>
+    </div>
+  </header>
+  <div class="main">
+    <section class="door">
+      <div class="dial" id="dial" aria-live="polite"></div>
+      <div class="left" id="left"></div>
+      <div class="msg" id="msg"></div>
+      <div class="keys" id="keys"></div>
+      <div class="row2">
+        <button class="btn" type="button" id="delBtn">退格</button>
+        <button class="btn open" type="button" id="tryBtn" disabled>試開</button>
+      </div>
+      <div class="notes">
+        <span class="label">筆記模式</span>
+        <button class="btn" type="button" id="noteBtn" aria-pressed="false">開啟筆記：點數字標記「有」或「沒有」</button>
+        <span class="hint">筆記只是給你自己看的，不會影響答案。</span>
+      </div>
+    </section>
+    <section class="ledger">
+      <h2>試開紀錄</h2>
+      <ol id="log"></ol>
+      <div class="empty" id="logEmpty">還沒試過。輸入一組數字按「試開」，這裡會記下每次的結果。</div>
+      <div class="legend"><span><i class="pegs"><i class="a"></i></i>A：數字和位置都對</span><span><i class="pegs"><i class="b"></i></i>B：有這個數字，位置不對</span></div>
+    </section>
+  </div>
+</div>
+
+<div class="overlay" id="intro">
+  <div class="card">
+    <h2>老街保險箱</h2>
+    <p>當舖後面的舊保險箱，密碼由幾個<b>不重複</b>的數字組成（可以有 0，也可以 0 開頭）。每試開一次，鎖頭會告訴你「幾 A 幾 B」。</p>
+    <ul>
+      <li>A：數字對、位置也對</li>
+      <li>B：有這個數字，但位置不對</li>
+      <li>例：密碼 1234，猜 1325 → 1A2B（1 對；3、2 有但位置錯）</li>
+      <li>4 位數有 10 次機會；3 位數 8 次；5 位數 12 次</li>
+      <li>鍵盤可直接打數字、Backspace 退格、Enter 試開</li>
+    </ul>
+    <button class="btn open" type="button" id="startBtn">開始</button>
+  </div>
+</div>
+
+<div class="overlay" id="over" hidden>
+  <div class="card">
+    <h2 id="overTitle">打開了</h2>
+    <div class="answer" id="answer"></div>
+    <p id="overNote"></p>
+    <div class="dist" id="dist"></div>
+    <button class="btn open" type="button" id="againBtn">換一個保險箱</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const MAX = { 3: 8, 4: 10, 5: 12 };
+  let N = 4, secret = '', guess = '', tries = [], over = false, noteMode = false, marks = Array(10).fill(0);
+  let stats = {};
+  try { stats = JSON.parse(localStorage.getItem('oldSafeStats')) || {}; } catch (e) {}
+
+  function score(s, g) {
+    let a = 0, b = 0;
+    for (let i = 0; i < g.length; i++) { if (g[i] === s[i]) a++; else if (s.includes(g[i])) b++; }
+    return [a, b];
+  }
+  window.__safeScore = score;
+  function makeSecret(n) { const d = '0123456789'.split(''); for (let i = d.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [d[i], d[j]] = [d[j], d[i]]; } return d.slice(0, n).join(''); }
+
+  // keypad
+  const keyEls = [];
+  for (const d of '1234567890') {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = d; b.id = 'k' + d; b.setAttribute('aria-label', '數字 ' + d);
+    b.onclick = () => key(d); $('keys').appendChild(b); keyEls[+d] = b;
+  }
+  function newGame() {
+    secret = makeSecret(N); guess = ''; tries = []; over = false; marks = Array(10).fill(0);
+    $('log').innerHTML = ''; $('logEmpty').hidden = false; setMsg('');
+    render();
+  }
+  function setMsg(t) { $('msg').textContent = t; }
+  function render() {
+    $('dial').innerHTML = Array.from({ length: N }, (_, i) => `<span class="${i === guess.length ? 'cur' : ''}">${guess[i] ?? ''}</span>`).join('');
+    $('left').textContent = `還可以試 ${MAX[N] - tries.length} 次`;
+    $('tryBtn').disabled = guess.length !== N || over;
+    keyEls.forEach((b, d) => {
+      b.classList.toggle('used', guess.includes(String(d)));
+      b.classList.toggle('mark-yes', marks[d] === 1); b.classList.toggle('mark-no', marks[d] === 2);
+      b.setAttribute('aria-label', `數字 ${d}` + (marks[d] === 1 ? '，筆記：有' : marks[d] === 2 ? '，筆記：沒有' : ''));
+    });
+    $('noteBtn').setAttribute('aria-pressed', String(noteMode));
+    $('noteBtn').textContent = noteMode ? '筆記中：點數字切換「有／沒有／未知」，再按一次結束' : '開啟筆記：點數字標記「有」或「沒有」';
+    $('noteBtn').classList.toggle('open', noteMode);
+  }
+  function key(d) {
+    if (over) return;
+    if (noteMode) { marks[+d] = (marks[+d] + 1) % 3; render(); return; }
+    if (guess.length >= N) { setMsg(`已經 ${N} 位了，按「試開」或退格`); return; }
+    if (guess.includes(d)) { setMsg('密碼的數字不會重複'); return; }
+    guess += d; setMsg(''); render();
+  }
+  function del() { if (over || noteMode) return; guess = guess.slice(0, -1); setMsg(''); render(); }
+  function attempt() {
+    if (over || guess.length !== N) return;
+    if (tries.some(t => t.g === guess)) { setMsg('這組試過了'); return; }
+    const [a, b] = score(secret, guess);
+    tries.push({ g: guess, a, b });
+    const li = document.createElement('li');
+    li.innerHTML = `<span class="no">${tries.length}.</span><span class="g">${guess}</span><span class="pegs">${'<i class="a"></i>'.repeat(a)}${'<i class="b"></i>'.repeat(b)}${'<i class="x"></i>'.repeat(N - a - b)}</span><span class="ab">${a}A${b}B</span>`;
+    $('log').prepend(li); $('logEmpty').hidden = true;
+    guess = '';
+    if (a === N) return finish(true);
+    if (tries.length >= MAX[N]) return finish(false);
+    setMsg(`${a}A${b}B`); render();
+  }
+  function finish(win) {
+    over = true; render();
+    const k = String(N); stats[k] = stats[k] || { win: 0, lose: 0, dist: {} };
+    if (win) { stats[k].win++; stats[k].dist[tries.length] = (stats[k].dist[tries.length] || 0) + 1; } else stats[k].lose++;
+    try { localStorage.setItem('oldSafeStats', JSON.stringify(stats)); } catch (e) {}
+    $('overTitle').textContent = win ? '打開了' : '鎖死了';
+    $('answer').textContent = secret;
+    const s = stats[k];
+    $('overNote').textContent = (win ? `${N} 位密碼，第 ${tries.length} 次打開。` : `${MAX[N]} 次都沒打開，密碼是上面這組。`) + ` ${N} 位累計：開成 ${s.win} 次、鎖死 ${s.lose} 次。`;
+    const maxC = Math.max(1, ...Object.values(s.dist));
+    $('dist').innerHTML = Array.from({ length: MAX[N] }, (_, i) => i + 1).map(n => `<span>第 ${n} 次</span><i style="width:${(s.dist[n] || 0) / maxC * 100}%"></i><span>${s.dist[n] || 0}</span>`).join('');
+    setTimeout(() => { $('over').hidden = false; $('againBtn').focus(); }, 500);
+  }
+
+  $('delBtn').onclick = del; $('tryBtn').onclick = attempt;
+  $('noteBtn').onclick = () => { noteMode = !noteMode; render(); };
+  $('startBtn').onclick = () => { $('intro').hidden = true; newGame(); };
+  $('againBtn').onclick = () => { $('over').hidden = true; newGame(); };
+  $('lenSeg').querySelectorAll('button').forEach(b => b.onclick = () => {
+    $('lenSeg').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+    N = +b.dataset.v; newGame();
+  });
+  addEventListener('keydown', e => {
+    if (!$('intro').hidden || !$('over').hidden) return;
+    if (/^[0-9]$/.test(e.key)) { key(e.key); e.preventDefault(); }
+    else if (e.key === 'Backspace') { del(); e.preventDefault(); }
+    else if (e.key === 'Enter' && document.activeElement?.tagName !== 'BUTTON') { attempt(); e.preventDefault(); }
+  });
+  newGame();
+  window.__safeSecret = () => secret;
+})();
+</script>
+</body>
+</html>

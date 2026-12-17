@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>屋頂貓</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&family=Noto+Serif+TC:wght@900&display=swap">
+<style>
+/* Layout: full-screen side-scrolling night city on canvas; HUD strip on top; start/over cards centered. Single look: moonlit rooftops. */
+:root {
+  --sky: #1b2440;
+  --roof: #2b2f3a;
+  --moon: #f6e7b8;
+  --cream: #f7f1e3;
+  --dim: #a7adc0;
+  --accent: #ff9a4a;
+  --font: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  --display: "Noto Serif TC", "Songti TC", serif;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--sky); color: var(--cream); font-family: var(--font); overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+.hud { position: fixed; top: 0; left: 0; right: 0; display: flex; gap: 18px; align-items: center; flex-wrap: wrap;
+  padding-top: calc(env(safe-area-inset-top, 0px) + 12px); padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  pointer-events: none; font-variant-numeric: tabular-nums; }
+.stat { display: flex; flex-direction: column; gap: 2px; }
+.stat .k { font-size: 11px; letter-spacing: .12em; color: var(--dim); }
+.stat .v { font-size: 20px; font-weight: 900; }
+.pause { pointer-events: auto; margin-left: auto; font: inherit; font-size: 13px; color: var(--cream); background: transparent; border: 1px solid #4a5470; border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+.overlay { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(15,20,36,.72); overflow-y: auto; padding-block: 24px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.card { width: min(420px, 100%); display: flex; flex-direction: column; gap: 12px; }
+.card h2 { margin: 0; font-family: var(--display); font-size: clamp(42px, 12vw, 64px); letter-spacing: .08em; color: var(--moon); line-height: 1.1; }
+.card p { margin: 0; line-height: 1.75; color: var(--dim); font-size: 15px; }
+.card ul { margin: 0; padding-left: 1.2em; line-height: 1.8; font-size: 14px; }
+.result { display: flex; gap: 26px; font-variant-numeric: tabular-nums; }
+.result .v { font-size: 30px; font-weight: 900; }
+.go { align-self: flex-start; font: inherit; font-weight: 900; font-size: 18px; letter-spacing: .15em; cursor: pointer; background: var(--accent); color: #1b2440; border: 0; border-radius: 4px; padding: 11px 26px; }
+button:focus-visible { outline: 3px solid var(--moon); outline-offset: 2px; }
+</style>
+</head>
+<body>
+
+<canvas id="cv"></canvas>
+
+<div class="hud" id="hud" hidden>
+  <div class="stat"><span class="k">距離</span><span class="v" id="dist">0 m</span></div>
+  <div class="stat"><span class="k">小魚</span><span class="v" id="fish">0</span></div>
+  <button class="pause" id="pauseBtn" type="button">暫停</button>
+</div>
+
+<div class="overlay" id="intro">
+  <div class="card">
+    <h2>屋頂貓</h2>
+    <p>半夜的老城區，一隻貓沿著屋頂一路往前跑。</p>
+    <ul>
+      <li>點畫面、空白鍵或 ↑ 跳；按住久一點跳得更高，早點放開就跳低一點</li>
+      <li>掉進屋頂之間的空隙、或撞到水塔就結束</li>
+      <li>沿路撿小魚，每條 10 分</li>
+      <li>跑越遠越快</li>
+    </ul>
+    <button class="go" id="startBtn" type="button">出發</button>
+    <p id="bestLine"></p>
+  </div>
+</div>
+
+<div class="overlay" id="over" hidden>
+  <div class="card">
+    <h2 id="overTitle">跌倒了</h2>
+    <div class="result">
+      <div class="stat"><span class="k">分數</span><span class="v" id="fScore">0</span></div>
+      <div class="stat"><span class="k">跑了</span><span class="v" id="fDist">0 m</span></div>
+      <div class="stat"><span class="k">最佳</span><span class="v" id="fBest">0</span></div>
+    </div>
+    <p id="fNote"></p>
+    <button class="go" id="againBtn" type="button">再跑一次</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  const $ = id => document.getElementById(id);
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const GRAV = 2000, JUMP_V = 700, CUT = 0.45, CAT_W = 34, CAT_H = 22;
+  let W, H, DPR, BASE;
+  function resize() {
+    DPR = Math.min(devicePixelRatio || 1, 2); W = innerWidth; H = innerHeight;
+    cv.width = W * DPR | 0; cv.height = H * DPR | 0; ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    BASE = Math.round(H * 0.68);
+  }
+  addEventListener('resize', resize); resize();
+
+  let best = 0;
+  try { best = +localStorage.getItem('rooftopCatBest') || 0; } catch (e) {}
+  const showBest = () => { $('bestLine').textContent = best ? `最佳紀錄：${best} 分` : ''; };
+  showBest();
+
+  // skyline (parallax, deterministic)
+  const far = Array.from({ length: 40 }, (_, i) => ({ x: i * 70, w: 50 + (i * 37) % 40, h: 60 + (i * 53) % 120, win: (i * 7) % 5 }));
+  const stars = Array.from({ length: 80 }, (_, i) => ({ x: (i * 137) % 1000 / 1000, y: (i * 251) % 1000 / 1000 * 0.5, r: (i % 3) * 0.5 + 0.5 }));
+
+  let G;
+  function speed() { return Math.min(560, 260 + G.dist * 0.035); }
+  function airTime(dy) { // time to land at height difference dy (positive = target higher), full jump
+    const a = GRAV / 2, b = -JUMP_V, c = dy; const disc = b * b - 4 * a * c; if (disc < 0) return 0;
+    return (-b + Math.sqrt(disc)) / (2 * a);
+  }
+  function addRoof() {
+    const last = G.roofs[G.roofs.length - 1];
+    const s = Math.max(speed(), 260) * 1.1; // generate for slightly faster than now
+    let dy = Math.round((Math.random() - 0.5) * 120);
+    dy = Math.max(-70, Math.min(70, dy));
+    let y = Math.max(BASE - 120, Math.min(BASE + 60, last.y - dy));
+    const up = last.y - y; // positive = new roof higher
+    const reach = airTime(up) * Math.max(speed(), 260) * 0.62;
+    const gap = Math.max(50, Math.min(reach, 60 + Math.random() * (reach - 60)));
+    const w = 220 + Math.random() * 380;
+    const roof = { x: last.x + last.w + gap, w, y, tone: Math.random() };
+    G.roofs.push(roof);
+    // tank: leave room to land before it and to land again on the same roof after jumping it
+    const tailRoom = airTime(0) * Math.max(speed(), 260) * 1.1 + 40, headRoom = 200;
+    const room = w - headRoom - tailRoom - 26;
+    if (room > 0 && Math.random() < 0.55 + Math.min(0.3, G.dist / 20000)) {
+      G.tanks.push({ x: roof.x + headRoom + Math.random() * room, y: roof.y, w: 26, h: 34 });
+    }
+    const nf = Math.random() < 0.7 ? 1 + (Math.random() * 3 | 0) : 0;
+    for (let i = 0; i < nf; i++) G.fish.push({ x: roof.x + 60 + i * 40 + Math.random() * 30, y: roof.y - 30 - (Math.random() < 0.4 ? 70 : 0), got: false });
+  }
+  function newGame() {
+    G = { running: false, paused: false, over: false, dist: 0, cam: 0, roofs: [{ x: -200, w: 900, y: BASE, tone: 0.5 }], tanks: [], fish: [], fishN: 0,
+      cat: { x: 0, y: BASE, vy: 0, ground: true, coyote: 0, buffer: 0, holding: false }, t: 0, dust: [] };
+    while (G.roofs[G.roofs.length - 1].x < 2000) addRoof();
+  }
+  newGame();
+
+  function start() { newGame(); G.running = true; $('intro').hidden = true; $('over').hidden = true; $('hud').hidden = false; $('pauseBtn').textContent = '暫停'; }
+  function end(reason) {
+    G.running = false; G.over = true;
+    const score = Math.floor(G.dist / 10) + G.fishN * 10;
+    const isBest = score > best;
+    if (isBest) { best = score; try { localStorage.setItem('rooftopCatBest', String(best)); } catch (e) {} }
+    $('overTitle').textContent = reason === 'tank' ? '撞到水塔了' : '掉下去了';
+    $('fScore').textContent = score; $('fDist').textContent = Math.floor(G.dist / 10) + ' m'; $('fBest').textContent = best;
+    $('fNote').textContent = `撿了 ${G.fishN} 條小魚。` + (isBest ? ' 新紀錄。' : '');
+    setTimeout(() => { $('hud').hidden = true; $('over').hidden = false; showBest(); $('againBtn').focus(); }, 600);
+  }
+  function togglePause() { if (!G.running) return; G.paused = !G.paused; $('pauseBtn').textContent = G.paused ? '繼續' : '暫停'; }
+  $('startBtn').onclick = start; $('againBtn').onclick = start; $('pauseBtn').onclick = togglePause;
+  document.addEventListener('visibilitychange', () => { if (document.hidden && G.running && !G.paused) togglePause(); });
+
+  function press() { if (!G.running || G.paused) return; G.cat.buffer = 0.12; G.cat.holding = true; }
+  function releaseJump() { G.cat.holding = false; if (G.cat.vy < 0) G.cat.vy *= CUT; }
+  addEventListener('keydown', e => {
+    if (e.repeat) return;
+    if (e.key === ' ' || e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') { if (G.running) { e.preventDefault(); press(); } }
+    if ((e.key === 'p' || e.key === 'P' || e.key === 'Escape') && G.running) togglePause();
+  });
+  addEventListener('keyup', e => { if (e.key === ' ' || e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') releaseJump(); });
+  cv.addEventListener('pointerdown', press);
+  addEventListener('pointerup', releaseJump);
+
+  function roofAt(x) { return G.roofs.find(r => x + CAT_W * 0.5 > r.x && x - CAT_W * 0.5 < r.x + r.w); }
+
+  function update(dt) {
+    G.t += dt;
+    const c = G.cat, v = speed();
+    G.dist += v * dt; c.x = G.dist;
+    c.buffer = Math.max(0, c.buffer - dt); c.coyote = Math.max(0, c.coyote - dt);
+    if (c.buffer > 0 && (c.ground || c.coyote > 0)) { c.vy = -JUMP_V; c.ground = false; c.coyote = 0; c.buffer = 0; if (!c.holding) c.vy *= CUT; }
+    const prevY = c.y;
+    c.vy += GRAV * dt; c.y += c.vy * dt;
+    const r = roofAt(c.x);
+    if (r && c.vy >= 0 && prevY <= r.y + 2 && c.y >= r.y) { c.y = r.y; c.vy = 0; if (!c.ground) for (let i = 0; i < 5; i++) G.dust.push({ x: c.x - 10, y: r.y, vx: -Math.random() * 80, vy: -Math.random() * 60, life: .4 }); c.ground = true; }
+    else if (c.ground && (!r || Math.abs(r.y - c.y) > 2)) { c.ground = false; c.coyote = 0.09; }
+    if (r && !c.ground && c.y > r.y + 4 && prevY > r.y) { /* hit wall side of higher roof */ if (c.x + CAT_W * 0.5 - r.x < 20) return end('fall'); }
+    if (c.y > H + 60) return end('fall');
+    for (const t of G.tanks) {
+      if (c.x + CAT_W * 0.4 > t.x && c.x - CAT_W * 0.4 < t.x + t.w && c.y > t.y - t.h + 4) return end('tank');
+    }
+    for (const f of G.fish) {
+      if (!f.got && Math.abs(f.x - c.x) < 24 && Math.abs(f.y - (c.y - CAT_H / 2)) < 28) { f.got = true; G.fishN++; }
+    }
+    // camera, recycle
+    G.cam = c.x - W * 0.28;
+    while (G.roofs[G.roofs.length - 1].x < G.cam + W + 600) addRoof();
+    while (G.roofs.length > 2 && G.roofs[0].x + G.roofs[0].w < G.cam - 200) G.roofs.shift();
+    G.tanks = G.tanks.filter(t => t.x > G.cam - 100); G.fish = G.fish.filter(f => f.x > G.cam - 100);
+    for (let i = G.dust.length - 1; i >= 0; i--) { const d = G.dust[i]; d.life -= dt; d.x += d.vx * dt; d.y += d.vy * dt; if (d.life <= 0) G.dust.splice(i, 1); }
+  }
+
+  function draw(now) {
+    const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#121a33'); g.addColorStop(1, '#2a3354');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    for (const s of stars) { ctx.fillStyle = `rgba(247,241,227,${reduce ? .5 : .35 + .25 * Math.sin(now / 700 + s.x * 30)})`; ctx.fillRect(s.x * W, s.y * H, s.r, s.r); }
+    // moon
+    ctx.fillStyle = '#f6e7b8'; ctx.beginPath(); ctx.arc(W * 0.8, H * 0.18, 34, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#121a33'; ctx.beginPath(); ctx.arc(W * 0.8 + 12, H * 0.18 - 8, 30, 0, Math.PI * 2); ctx.fill();
+    // far skyline
+    const px = G.cam * 0.25, span = 40 * 70;
+    for (const b of far) {
+      let x = ((b.x - px) % span + span) % span - 100; if (x > W + 100) continue;
+      ctx.fillStyle = '#232c4a'; ctx.fillRect(x, BASE + 80 - b.h - 60, b.w, b.h + 400);
+      ctx.fillStyle = 'rgba(255,214,140,.35)';
+      for (let k = 0; k < b.win; k++) ctx.fillRect(x + 8 + (k % 2) * 20, BASE + 80 - b.h - 40 + Math.floor(k / 2) * 24, 8, 10);
+    }
+    // roofs
+    for (const r of G.roofs) {
+      const x = r.x - G.cam; if (x > W || x + r.w < 0) continue;
+      ctx.fillStyle = r.tone > .5 ? '#2b2f3a' : '#30293a'; ctx.fillRect(x, r.y, r.w, H - r.y + 10);
+      ctx.fillStyle = '#4a4f5e'; ctx.fillRect(x - 4, r.y, r.w + 8, 6);
+      ctx.fillStyle = 'rgba(255,214,140,.5)';
+      for (let wx = x + 30; wx < x + r.w - 30; wx += 70) for (let wy = r.y + 40; wy < H; wy += 60) if (((wx - x) * 7 + wy) % 3 < 1.2) ctx.fillRect(wx, wy, 14, 18);
+    }
+    // tanks
+    for (const t of G.tanks) {
+      const x = t.x - G.cam;
+      ctx.fillStyle = '#8b95a8'; ctx.fillRect(x, t.y - t.h, t.w, t.h - 8);
+      ctx.fillStyle = '#5c6578'; ctx.fillRect(x + 3, t.y - 8, 4, 8); ctx.fillRect(x + t.w - 7, t.y - 8, 4, 8);
+      ctx.fillStyle = '#a9b2c3'; ctx.fillRect(x - 2, t.y - t.h - 4, t.w + 4, 5);
+    }
+    // fish
+    for (const f of G.fish) {
+      if (f.got) continue; const x = f.x - G.cam, y = f.y + (reduce ? 0 : Math.sin(now / 250 + f.x) * 3);
+      ctx.fillStyle = '#9fd3e6'; ctx.beginPath(); ctx.ellipse(x, y, 10, 5, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(x - 8, y); ctx.lineTo(x - 15, y - 5); ctx.lineTo(x - 15, y + 5); ctx.fill();
+      ctx.fillStyle = '#1b2440'; ctx.fillRect(x + 5, y - 2, 2, 2);
+    }
+    // cat
+    const c = G.cat, cx = c.x - G.cam, cy = c.y;
+    const run = c.ground && G.running ? Math.sin(G.t * 22) : 0;
+    ctx.save(); ctx.translate(cx, cy);
+    ctx.fillStyle = '#151515';
+    ctx.beginPath(); ctx.ellipse(0, -CAT_H * 0.55, CAT_W * 0.5, CAT_H * 0.42, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(CAT_W * 0.45, -CAT_H * 0.85, 9, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(CAT_W * 0.36, -CAT_H * 1.1); ctx.lineTo(CAT_W * 0.4, -CAT_H * 1.45); ctx.lineTo(CAT_W * 0.5, -CAT_H * 1.15); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(CAT_W * 0.5, -CAT_H * 1.12); ctx.lineTo(CAT_W * 0.62, -CAT_H * 1.42); ctx.lineTo(CAT_W * 0.64, -CAT_H * 1.05); ctx.fill();
+    ctx.strokeStyle = '#151515'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-CAT_W * 0.45, -CAT_H * 0.7); ctx.quadraticCurveTo(-CAT_W * 0.8, -CAT_H * 1.4, -CAT_W * 0.65, -CAT_H * 1.6); ctx.stroke();
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(-8, -6); ctx.lineTo(-8 - run * 5, 0); ctx.moveTo(8, -6); ctx.lineTo(8 + run * 5, 0); ctx.stroke();
+    ctx.fillStyle = '#f6e7b8'; ctx.beginPath(); ctx.arc(CAT_W * 0.52, -CAT_H * 0.9, 2, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = 'rgba(200,200,210,.5)';
+    for (const d of G.dust) ctx.fillRect(d.x - G.cam, d.y - 3, 3, 3);
+    if (G.paused) { ctx.fillStyle = 'rgba(15,20,36,.6)'; ctx.fillRect(0, 0, W, H); ctx.fillStyle = '#f7f1e3'; ctx.font = '900 30px "Noto Serif TC", serif'; ctx.textAlign = 'center'; ctx.fillText('暫停中', W / 2, H / 2); }
+  }
+
+  let prev = performance.now(), lastHud = 0;
+  function frame(now) {
+    const dt = Math.min(0.033, (now - prev) / 1000); prev = now;
+    if (G.running && !G.paused) update(dt);
+    else if (!G.running && !G.over) { G.cam += 60 * dt; G.cat.x = G.cam + W * 0.28; const r = roofAt(G.cat.x); G.cat.y = r ? r.y : BASE; while (G.roofs[G.roofs.length - 1].x < G.cam + W + 600) addRoof(); }
+    draw(now);
+    if (G.running && now - lastHud > 100) { lastHud = now; $('dist').textContent = Math.floor(G.dist / 10) + ' m'; $('fish').textContent = G.fishN; }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  window.__rooftopTest = { reach: () => G.roofs.map((r, i, a) => i ? { gap: r.x - (a[i - 1].x + a[i - 1].w), up: a[i - 1].y - r.y } : null).filter(Boolean), airTime, speed: () => speed(), state: () => G };
+})();
+</script>
+</body>
+</html>
